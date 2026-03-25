@@ -39,6 +39,9 @@ public class IMeter extends LayerMeter {
     public static final Coord msz = UI.scale(75, 14); // Meter Size
     public final Indir<Resource> bg;
 	public final Tex bgTex;
+	public boolean draggable = false;
+	private UI.Grab dragging = null;
+	private Coord dc = Coord.z;
 	private static final Text.Foundry tipF = new Text.Foundry(Text.sans, 10);
 	private Tex tipTex;
 	public static String characterCurrentHealth;
@@ -85,6 +88,37 @@ public class IMeter extends LayerMeter {
 	} catch(Loading l) {
 	}
     }
+
+	@Override
+	public boolean mousedown(MouseDownEvent ev) {
+	    if (draggable && ev.b == 2) {
+		if (dragging != null) dragging.remove();
+		dragging = ui.grabmouse(this);
+		dc = ev.c;
+		return true;
+	    }
+	    return super.mousedown(ev);
+	}
+
+	@Override
+	public void mousemove(MouseMoveEvent ev) {
+	    if (dragging != null) {
+		this.c = this.c.add(ev.c).sub(dc);
+		return;
+	    }
+	    super.mousemove(ev);
+	}
+
+	@Override
+	public boolean mouseup(MouseUpEvent ev) {
+	    if (dragging != null) {
+		dragging.remove();
+		dragging = null;
+		Utils.setprefc("wndc-stam-meter", this.c);
+		return true;
+	    }
+	    return super.mouseup(ev);
+	}
 
 	public void uimsg(String msg, Object... args) {
 		if(msg == "set") {

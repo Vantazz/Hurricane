@@ -31,6 +31,9 @@ public class Speedget extends Widget {
     public static final String tips[];
     public static final Coord tsz;
     public int cur, max;
+    private UI.Grab dragging = null;
+    private Coord dc = Coord.z;
+    private boolean reparented = false;
 
     static {
 	String[] names = {"crawl", "walk", "run", "sprint"};
@@ -90,7 +93,14 @@ public class Speedget extends Widget {
 	wdgmsg("set", s);
     }
 
+    @Override
     public boolean mousedown(MouseDownEvent ev) {
+	if (ev.b == 1 && ui.modmeta) {
+	    if (dragging != null) dragging.remove();
+	    dragging = ui.grabmouse(this);
+	    dc = ev.c;
+	    return true;
+	}
 	int x = 0;
 	for(int i = 0; i < 4; i++) {
 	    x += imgs[i][0].sz().x;
@@ -100,6 +110,26 @@ public class Speedget extends Widget {
 	    }
 	}
 	return(true);
+    }
+
+    @Override
+    public void mousemove(MouseMoveEvent ev) {
+	if (dragging != null) {
+	    this.c = this.c.add(ev.c).sub(dc);
+	    return;
+	}
+	super.mousemove(ev);
+    }
+
+    @Override
+    public boolean mouseup(MouseUpEvent ev) {
+	if (dragging != null) {
+	    dragging.remove();
+	    dragging = null;
+	    Utils.setprefc("wndc-speedget", this.c);
+	    return true;
+	}
+	return super.mouseup(ev);
     }
 
     public boolean mousewheel(MouseWheelEvent ev) {
@@ -146,6 +176,18 @@ public class Speedget extends Widget {
 	@Override
 	protected void added() {
 		set(Utils.getprefi("defaultSetSpeed", 2));
+		if (!reparented) {
+			Widget p = parent;
+			while (p != null && !(p instanceof GameUI)) p = p.parent;
+			if (p instanceof GameUI && parent != p) {
+				reparented = true;
+				unlink();   // detach from original parent's child list
+				parent = null;
+				Coord saved = Utils.getprefc("wndc-speedget", UI.scale(new Coord(200, 500)));
+				p.add(this, saved); // add directly to GameUI
+				return;
+			}
+		}
 		super.added();
 	}
 }

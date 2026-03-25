@@ -62,6 +62,7 @@ public class GameUI extends ConsoleHost implements Console.Directory, UI.Notice.
     public Fightview fv;
 	public Fightsess fs;
     private List<Widget> meters = new LinkedList<Widget>();
+    private IMeter energyMeter = null;
     private Text lastmsg;
     private double msgtime;
     private Window invwnd, equwnd, /*makewnd,*/ srchwnd, iconwnd;
@@ -442,13 +443,14 @@ public class GameUI extends ConsoleHost implements Console.Directory, UI.Notice.
         }
 
     }, UI.scale(10, 10));
-	buffs = ulpanel.add(new Bufflist(), portrait.c.x + portrait.sz.x + UI.scale(10), portrait.c.y + ((IMeter.fsz.y + UI.scale(2)) * 2) + UI.scale(5 - 2));
+	portrait.hide();
+	buffs = add(new Bufflist(), Utils.getprefc("wndc-buffs", UI.scale(new Coord(10, 10))));
 	umpanel.add(new Cal(),UI.scale(new Coord(0, 8)));
 
 	add(new Widget(new Coord(360, umpanel.sz.y)) {
 		@Override
 		public void draw(GOut g) {
-			if (showUI) {
+			if (showUI && (ui.modflags() & KeyMatch.M) != 0 && ui.mc.y < UI.scale(80) && ui.mc.x >= umpanel.c.x - UI.scale(400) && ui.mc.x <= umpanel.c.x + umpanel.sz.x + UI.scale(300)) {
 				if (c.x != umpanel.c.x - (int) (this.sz.x * 0.98))
 					c.x = umpanel.c.x - (int) (this.sz.x * 0.98);
 				Tex mtime = ui.sess.glob.mservertimetex.get().b;
@@ -481,7 +483,7 @@ public class GameUI extends ConsoleHost implements Console.Directory, UI.Notice.
 	add(statusWdg = new StatusWdg(){
 		@Override
 		public void draw(GOut g) {
-			if (showUI){
+			if (showUI && (ui.modflags() & KeyMatch.M) != 0 && ui.mc.y < UI.scale(80) && ui.mc.x >= umpanel.c.x - UI.scale(400) && ui.mc.x <= umpanel.c.x + umpanel.sz.x + UI.scale(300)){
 				if (c.x != umpanel.c.x + umpanel.sz.x - UI.scale(10))
 					c.x = umpanel.c.x + umpanel.sz.x - UI.scale(10);
 				g.image(players, Coord.z);
@@ -1241,10 +1243,39 @@ public class GameUI extends ConsoleHost implements Console.Directory, UI.Notice.
 	} else if(place == "party") {
 	    add(child, portrait.pos("bl").adds(0, 10));
 	} else if(place == "meter") {
-	    int x = (meters.size() % 3) * (IMeter.fsz.x + UI.scale(5));
-	    int y = (meters.size() / 3) * (IMeter.fsz.y + UI.scale(2));
-	    ulpanel.add(child, portrait.c.x + portrait.sz.x + UI.scale(10) + x, portrait.c.y + y);
-	    meters.add(child);
+	    boolean meterHandled = false;
+	    if (child instanceof IMeter) {
+		IMeter im = (IMeter) child;
+		try {
+		    String resName = im.bg.get().name;
+		    if (resName.equals("gfx/hud/meter/hp")) {
+			// Hide HP meter completely
+			ulpanel.add(child, new Coord(-500, -500));
+			child.hide();
+			meters.add(child);
+			meterHandled = true;
+		    } else if (resName.equals("gfx/hud/meter/stam")) {
+			// Stam meter: hidden like HP
+			ulpanel.add(child, new Coord(-500, -500));
+			child.hide();
+			meters.add(child);
+			meterHandled = true;
+		    } else if (resName.equals("gfx/hud/meter/nrj")) {
+			// Energy meter: anchor to bottom of screen
+			energyMeter = im;
+			add(child, new Coord(sz.x / 2 - IMeter.fsz.x / 2, sz.y - IMeter.fsz.y - UI.scale(5)));
+			meters.add(child);
+			meterHandled = true;
+		    }
+		} catch (Loading l) {
+		}
+	    }
+	    if (!meterHandled) {
+		int x = (meters.size() % 3) * (IMeter.fsz.x + UI.scale(5));
+		int y = (meters.size() / 3) * (IMeter.fsz.y + UI.scale(2));
+		ulpanel.add(child, portrait.c.x + portrait.sz.x + UI.scale(10) + x, portrait.c.y + y);
+		meters.add(child);
+	    }
 	} else if(place == "buff") {
 	    buffs.addchild(child);
 	} else if(place == "qq") {
@@ -2229,6 +2260,8 @@ public class GameUI extends ConsoleHost implements Console.Directory, UI.Notice.
 			}
 		}
     combatBarsWdg.resize(sz);
+    if (energyMeter != null)
+	energyMeter.c = new Coord(sz.x / 2 - IMeter.fsz.x / 2, sz.y - IMeter.fsz.y - UI.scale(5));
     }
     
     public void presize() {

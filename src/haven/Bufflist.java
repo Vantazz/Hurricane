@@ -32,6 +32,8 @@ import java.awt.Color;
 public class Bufflist extends Widget {
     public static final int margin = UI.scale(2);
     public static final int num = 12;
+    private UI.Grab dragging = null;
+    private Coord dc = Coord.z;
 
 	public final static Resource buffswim = Resource.local().loadwait("customclient/buffs/swim");
 	public final static Resource bufftrack = Resource.local().loadwait("customclient/buffs/tracking");
@@ -78,6 +80,37 @@ public class Bufflist extends Widget {
 	    p.a.move(p.b, coff);
 	    coff += off;
 	}
+    }
+
+    @Override
+    public boolean mousedown(MouseDownEvent ev) {
+	if (ev.b == 1 && ui.modmeta) {
+	    if (dragging != null) dragging.remove();
+	    dragging = ui.grabmouse(this);
+	    dc = ev.c;
+	    return true;
+	}
+	return super.mousedown(ev);
+    }
+
+    @Override
+    public void mousemove(MouseMoveEvent ev) {
+	if (dragging != null) {
+	    this.c = this.c.add(ev.c).sub(dc);
+	    return;
+	}
+	super.mousemove(ev);
+    }
+
+    @Override
+    public boolean mouseup(MouseUpEvent ev) {
+	if (dragging != null) {
+	    dragging.remove();
+	    dragging = null;
+	    Utils.setprefc("wndc-buffs", this.c);
+	    return true;
+	}
+	return super.mouseup(ev);
     }
 
     public void addchild(Widget child, Object... args) {

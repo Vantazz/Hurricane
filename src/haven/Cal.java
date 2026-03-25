@@ -53,6 +53,14 @@ public class Cal extends Widget {
     }
 
     public void draw(GOut g) {
+	// Only render when Alt held and mouse is in the top-bar zone (same as time text + StatusWdg)
+	if ((ui.modflags() & KeyMatch.M) == 0) return;
+	Coord parentPos = parent.rootpos();
+	boolean inZone = ui.mc.y < UI.scale(80) &&
+	    ui.mc.x >= parentPos.x - UI.scale(400) &&
+	    ui.mc.x <= parentPos.x + parent.sz.x + UI.scale(300);
+	if (!inZone) return;
+
 	Astronomy a = ui.sess.glob.ast;
 	long now = System.currentTimeMillis();
 	g.image(a.night ? nsky : dsky, Coord.z);
