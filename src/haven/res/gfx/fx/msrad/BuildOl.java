@@ -1,17 +1,15 @@
 /* Preprocessed source code */
-/* $use: ui/pag/toggle */
+/* $use: gfx/fx/mscover */
 
-package haven.res.gfx.fx.mscover;
+package haven.res.gfx.fx.msrad;
 
+import java.util.function.*;
 import haven.*;
-import haven.render.*;
-import java.util.*;
-import haven.res.ui.pag.toggle.*;
-import haven.MenuGrid.Pagina;
+import haven.res.gfx.fx.mscover.*;
 import static haven.MCache.*;
 
 /* >objdelta: Radius */
-@haven.FromResource(name = "gfx/fx/mscover", version = 1)
+@haven.FromResource(name = "gfx/fx/msradius", version = 1)
 public class BuildOl extends Sprite {
     public BuildOl(Owner owner, Resource res, Message sdt) {
 	super(owner, res);
