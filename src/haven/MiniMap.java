@@ -27,11 +27,13 @@
 package haven;
 
 import haven.automated.pathfinder.Pathfinder;
+import haven.iosys.tk.Windeye;
 import haven.render.*;
 
 import java.awt.image.BufferedImage;
 import java.util.*;
 import java.util.function.*;
+import java.awt.image.*;
 import java.awt.Color;
 import haven.MapFile.Segment;
 import haven.MapFile.DataGrid;
@@ -65,6 +67,7 @@ public class MiniMap extends Widget {
 		plp = new TexI(buf);
 	}
     public final MapFile file;
+    public Markers markers = new Markers(this);
     public Location curloc;
     public Location sessloc;
     public GobIcon.Settings iconconf;
@@ -76,13 +79,13 @@ public class MiniMap extends Widget {
 	public float bigMapZoomLevel = 1;
 	public float zoomMomentum = 0;
 	private boolean allowZooming = false;
-    protected DisplayGrid[] display;
+    protected DisplayGrid[] display = {};
     protected Area dgext, dtext;
     protected Segment dseg;
-    protected int dlvl, dmag;
+    protected int dlvl;
     protected Location dloc;
 	public boolean compact;
-	private static final Color BIOME_BG = new Color(0, 0, 0, 110);
+	private static final Color BIOME_BG = new Color(0, 0, 0, 164);
 	private String biome;
 	private Tex biometex;
     public static boolean showMapViewRange = Utils.getprefb("showMapViewRange", true);
@@ -214,6 +217,168 @@ public class MiniMap extends Widget {
 	}
     }
 
+    public static class MarkerIcon implements ItemInfo.Owner, ItemInfo.Name.Dynamic {
+	public final Markers o;
+	public final Marker m;
+	private final Loader loader;
+	private Loader.Future<GobIcon.Icon> load;
+	private GobIcon.Icon icon;
+	private int lseq, iseq;
+
+	public MarkerIcon(Markers o, Marker m) {
+	    this.o = o;
+	    this.m = m;
+	    this.loader = o.mm.ui.loader;
+	}
+
+	private static final OwnerContext.ClassResolver<MarkerIcon> ctxr = new OwnerContext.ClassResolver<MarkerIcon>()
+	    .add(Marker.class, i -> i.m)
+	    .add(MiniMap.class, i -> i.o.mm)
+	    .add(UI.class, i -> i.o.mm.ui)
+	    .add(Glob.class, i -> i.o.mm.ui.sess.glob)
+	    .add(Session.class, i -> i.o.mm.ui.sess);
+	public <T> T context(Class<T> cl) {
+	    return(ctxr.context(cl, this));
+	}
+
+	private GobIcon.Icon create() {
+	    if(m instanceof PMarker) {
+		return(new Flag(this, ((PMarker)m).color, m.nm));
+	    } else {
+		SMarker sm = (SMarker)m;
+		Resource res = sm.res.get();
+		return(GobIcon.getfac(res).create(this, res, new MessageBuf(sm.data)));
+	    }
+	}
+
+	private void ckload() {
+	    /* XXX: Arguably, the loader task should do this part itself. */
+	    if(load.done()) {
+		icon = load.get();
+		iseq = lseq;
+		load = null;
+		info = null;
+		o.seq++;
+	    }
+	}
+
+	private void update() {
+	    int nseq = m.seq;
+	    boolean reload = false;
+	    if(load == null) {
+		reload = (nseq != this.iseq);
+	    } else {
+		if(nseq != this.lseq)
+		    reload = true;
+		else
+		    ckload();
+	    }
+	    if(reload) {
+		if(load != null)
+		    load.cancel();
+		load = loader.defer(this::create);
+		lseq = nseq;
+	    }
+	}
+
+	public GobIcon.Icon icon() {
+	    synchronized(o) {
+		if((load == null) && (icon == null)) {
+		    load = loader.defer(this::create);
+		    lseq = o.mseq;
+		    o.loading = true;
+		}
+		if(load != null)
+		    ckload();
+		if(icon == null)
+		    throw(new Loading());
+		return(icon);
+	    }
+	}
+
+	public String name() {
+	    return(m.nm);
+	}
+
+	private List<ItemInfo> info = null;
+	public List<ItemInfo> info() {
+	    if(info == null) {
+		Object[] raw = icon().info(this);
+		info = ItemInfo.buildinfo(this, raw);
+	    }
+	    return(info);
+	}
+    }
+
+    public static class Markers {
+	public final MiniMap mm;
+	public int seq;
+	private final Map<Marker, MarkerIcon> icons = new HashMap<>();
+	private volatile int mseq = -1;
+	private volatile Future<?> updater = null;
+	private boolean loading;
+
+	private Markers(MiniMap mm) {
+	    this.mm = mm;
+	}
+
+	private void update0() {
+	    boolean loading = false;
+	    try(Locked lk = new Locked(mm.file.lock.readLock())) {
+		int nseq = mm.file.markerseq;
+		Set<Marker> current = new HashSet<>(mm.file.markers);
+		synchronized(this) {
+		    for(Iterator<Map.Entry<Marker, MarkerIcon>> i = icons.entrySet().iterator(); i.hasNext();) {
+			Map.Entry<Marker, MarkerIcon> ent = i.next();
+			Marker m = ent.getKey();
+			MarkerIcon st = ent.getValue();
+			if(current.contains(m)) {
+			    current.remove(m);
+			    st.update();
+			    if(st.load != null)
+				loading = true;
+			} else {
+			    i.remove();
+			}
+		    }
+		    boolean ch = false;
+		    for(Marker m : current) {
+			MarkerIcon st = new MarkerIcon(this, m);
+			icons.put(m, st);
+			st.update();
+			if(st.load != null)
+			    loading = true;
+			ch = true;
+		    }
+		    mseq = nseq;
+		    if(ch)
+			seq++;
+		}
+	    } finally {
+		this.loading = loading;
+		updater = null;
+	    }
+	}
+
+	private void update() {
+	    if((mseq != mm.file.markerseq) || loading) {
+		if(updater == null)
+		    updater = Defer.later(this::update0, null);
+	    }
+	}
+
+	public MarkerIcon get(Marker m) {
+	    synchronized(this) {
+		update();
+		return(icons.computeIfAbsent(m, k -> new MarkerIcon(this, k)));
+	    }
+	}
+
+	public Collection<? extends MarkerIcon> known() {
+	    return(icons.values());
+	}
+    }
+
     public void center(Location loc) {
 	curloc = loc;
     }
@@ -264,9 +429,10 @@ public class MiniMap extends Widget {
 	}
 	icons = findicons(icons);
 
-		if (GLPanel.Loop.bgmode) {
-			zoomMomentum = 0.0f;
-		} else if (Math.abs(zoomMomentum) > 0.15) {
+        Windeye.Visibility wndvis = ui.wnd.visible();
+        if ((wndvis == Windeye.Visibility.UNKNOWN) ? !ui.wnd.focused() : (wndvis == Windeye.Visibility.NONE)) {
+            zoomMomentum = 0.0f;
+        } else if (Math.abs(zoomMomentum) > 0.15) {
 			double delta = dt*zoomMomentum*(zoomlevel/6f);
 			int nextdlvl = Math.max(Integer.highestOneBit((int)(zoomlevel+delta)),1);
 			if (zoomMomentum > 0 && nextdlvl > dlvl && !allowzoomout()) {
@@ -291,6 +457,11 @@ public class MiniMap extends Widget {
 		}
 		allowZooming = true;
 		ticksprites(dt);
+	if(tvisible()) {
+	    Location loc = this.curloc;
+	    if(loc != null)
+		redisplay(loc);
+	}
     }
 
     public void center(Locator loc) {
@@ -386,10 +557,6 @@ public class MiniMap extends Widget {
 		return(true);
 	    return(false);
 	}
-
-		public Object tooltip() {
-			return icon.tooltip();
-		}
     }
 
     public static class MarkerID extends GAttrib {
@@ -412,73 +579,105 @@ public class MiniMap extends Widget {
 	}
     }
 
-    public static class DisplayMarker {
-	public static final Resource.Image flagbg, flagfg;
-	public static final Coord flagcc;
-	public final Marker m;
-	public final Text tip;
-	public Area hit;
-	private Resource.Image img;
-	private Coord imgsz;
-	private Coord cc;
-	public static HashMap<String, Tex> titleTexMap = new HashMap<String, Tex>();
+    public static class Flag extends GobIcon.Icon {
+	public static final Resource res = Resource.local().loadwait("gfx/hud/mmap/flag");
+	public static final Resource.Image fg = res.flayer(Resource.imgc, 0);
+	public static final Resource.Image bg = res.flayer(Resource.imgc, 1);
+	public static final Coord cc = UI.scale(res.flayer(Resource.negc).cc);
+	public final Color col;
+	public final String name;
 
-	static {
-	    Resource flag = Resource.local().loadwait("gfx/hud/mmap/flag");
-	    flagbg = flag.layer(Resource.imgc, 1);
-	    flagfg = flag.layer(Resource.imgc, 0);
-	    flagcc = UI.scale(flag.layer(Resource.negc).cc);
+	public Flag(OwnerContext owner, Color col, String name) {
+	    super(owner, res);
+	    this.col = col;
+	    this.name = name;
 	}
 
-	public DisplayMarker(Marker marker) {
-	    this.m = marker;
-	    this.tip = Text.render(m.nm);
-		if (!titleTexMap.containsKey(tip.text))
-			titleTexMap.put(tip.text, Text.renderstroked(tip.text, Color.white, Color.BLACK, Text.num12boldFnd).tex());
-	    if(marker instanceof PMarker)
-		this.hit = Area.sized(flagcc.inv(), UI.scale(flagbg.sz));
+	public String name() {
+	    return(name);
+	}
+
+	public BufferedImage image() {
+	    WritableRaster buf = PUtils.imgraster(bg.sz);
+	    PUtils.colmul(PUtils.blit(buf, fg.img.getRaster(), fg.o), col);
+	    PUtils.alphablit(buf, bg.img.getRaster(), bg.o);
+	    return(PUtils.rasterimg(buf));
 	}
 
 	public void draw(GOut g, Coord c) {
-	    if(m instanceof PMarker) {
-		Coord ul = c.sub(flagcc);
-		g.chcolor(((PMarker)m).color);
-		g.image(flagfg, ul);
-		g.chcolor();
-		g.image(flagbg, ul);
-	    } else if(m instanceof SMarker) {
-		SMarker sm = (SMarker)m;
-		try {
-		    if(cc == null) {
-			Resource res = sm.res.get();
-			img = res.flayer(Resource.imgc);
-			Resource.Neg neg = res.layer(Resource.negc);
-			cc = (neg != null) ? neg.cc : img.ssz.div(2);
-			if(hit == null)
-			    hit = Area.sized(cc.inv(), img.ssz);
-		    }
-		} catch(Loading l) {
-		} catch(Exception e) {
-		    cc = Coord.z;
-		}
-		if(img != null)
-		    g.image(img, c.sub(cc));
+	    Coord ul = c.sub(cc);
+	    g.chcolor(col);
+	    g.image(fg, ul);
+	    g.chcolor();
+	    g.image(bg, ul);
+	}
+
+	public boolean checkhit(Coord c) {
+	    return(c.isect(cc.inv(), bg.ssz));
+	}
+
+	public Object[] id() {
+	    return(new Object[] {col});
+	}
+    }
+
+    public static class DisplayMarker {
+	public final MiniMap mm;
+	public final Marker m;
+    public final Text tip;
+    public static HashMap<String, Tex> titleTexMap = new HashMap<String, Tex>();
+	public Coord sc = null;
+
+	public DisplayMarker(MiniMap mm, Marker marker) {
+	    this.mm = mm;
+	    this.m = marker;
+        this.tip = Text.render(m.nm);
+        if (!titleTexMap.containsKey(tip.text))
+            titleTexMap.put(tip.text, Text.renderstroked(tip.text, Color.white, Color.BLACK, Text.num12boldFnd).tex());
+	}
+
+	public GobIcon.Icon icon() {
+	    return(mm.markers.get(m).icon());
+	}
+
+	public void dispupdate() {
+	    if(mm.dloc == null)
+		this.sc = null;
+	    else
+        this.sc = m.tc.sub(mm.dloc.tc).div(mm.scalef()).add(mm.sz.div(2));
+	}
+
+	public void draw(GOut g, Coord c) {
+	    try {
+		icon().draw(g, c);
+	    } catch(Loading l) {}
+	}
+
+	private int tseq = -1;
+	private BufferedImage tooltip = null;
+	public BufferedImage tooltip() {
+	    MarkerIcon minf = mm.markers.get(m);
+	    if((tooltip == null) || (minf.iseq != tseq)) {
+		tooltip = ItemInfo.longtip(minf.info());
+		tseq = minf.iseq;
 	    }
+	    return(tooltip);
 	}
     }
 
     public static class DisplayGrid {
+	public final MiniMap mm;
 	public final MapFile file;
 	public final Segment seg;
 	public final Coord sc;
 	public final Area mapext;
 	public final Indir<? extends DataGrid> gref;
 	public Coord dc;
-	private DataGrid cgrid = null;
 	private Tex img = null;
 	private Defer.Future<Tex> nextimg = null;
 
-	public DisplayGrid(Segment seg, Coord sc, int lvl, Indir<? extends DataGrid> gref) {
+	public DisplayGrid(MiniMap mm, Segment seg, Coord sc, int lvl, Indir<? extends DataGrid> gref) {
+	    this.mm = mm;
 	    this.file = seg.file();
 	    this.seg = seg;
 	    this.sc = sc;
@@ -599,7 +798,7 @@ public class MiniMap extends Widget {
 			ArrayList<DisplayMarker> marks = new ArrayList<>();
 			for(Marker mark : file.markers) {
 			    if((mark.seg == this.seg.id) && mapext.contains(mark.tc))
-				marks.add(new DisplayMarker(mark));
+				marks.add(new DisplayMarker(mm, mark));
 			}
 			marks.trimToSize();
 			markers = (marks.size() == 0) ? Collections.emptyList() : marks;
@@ -617,21 +816,33 @@ public class MiniMap extends Widget {
 	return(UI.unscale((zoomlevel)));
     }
 
-    private Coord l2dscale(Coord c) {
-        return(c.mul(dmag).div(1 << dlvl));
-    }
-
     private Coord scalec(Coord c) {
-        int f = dlvl - dmag;
+        int f = dlvl - 1;
         if(f < 0)
             return(c.div(1 << -f));
         else
             return(c.mul(1 << f));
     }
 
-    private Coord d2lscale(Coord c) {
-        return(c.mul(1 << dlvl).div(dmag));
-    }
+    // ND: For future me, this is regarding l2dscale(), which loftar replaced scalef() with. I have no clue what l2dscale does.
+    // Anyway, here are a few examples of the old code, which I replaced it back with:
+    //
+    // for the xlate() method:
+    //      return(l2dscale(loc.tc.sub(dloc.tc)).add(sz.div(2)));
+    //      return(loc.tc.sub(dloc.tc).div(scalef()).add(sz.div(2)));
+    //
+    // for the st2c() method:
+    //      return(l2dscale(tc.add(sessloc.tc).sub(dloc.tc)).add(sz.div(2)));
+    //      return(UI.scale(tc.add(sessloc.tc).sub(dloc.tc).div(zoomlevel)).add(sz.div(2)));
+    //
+    // for the markerat() method:
+    //      if(mark.icon().checkhit(l2dscale(tc).sub(l2dscale(mark.m.tc))) && !filter(mark))
+    //      if(mark.icon().checkhit(tc.sub(mark.m.tc).div(scalef())) && !filter(mark))
+    //
+    // and for dispupdate(), but I am not sure if it breaks anything yet:
+    // 		this.sc = mm.l2dscale(m.tc).sub(mm.l2dscale(mm.dloc.tc)).add(mm.sz.div(2));
+    //      this.sc = m.tc.sub(mm.dloc.tc).div(mm.scalef()).add(mm.sz.div(2));
+
 
     public Coord st2c(Coord tc) {
 	return(UI.scale(tc.add(sessloc.tc).sub(dloc.tc).div(zoomlevel)).add(sz.div(2)));
@@ -675,11 +886,18 @@ public class MiniMap extends Widget {
 			int lvl = dlvl < 1f ? 0 : 31-Integer.numberOfLeadingZeros(dlvl);
 		for(Coord c : dgext) {
 		    if(display[dgext.ri(c)] == null)
-			display[dgext.ri(c)] = new DisplayGrid(dloc.seg, c, lvl, dloc.seg.grid(lvl, c.mul(dlvl)));
+			display[dgext.ri(c)] = new DisplayGrid(this, dloc.seg, c, lvl, dloc.seg.grid(lvl, c.mul(dlvl)));
 		}
 	    } finally {
 		file.lock.readLock().unlock();
 	    }
+	}
+	for(Coord c : dgext) {
+	    DisplayGrid dgrid = display[dgext.ri(c)];
+	    if(dgrid == null)
+		continue;
+	    for(DisplayMarker mark : dgrid.markers(true))
+		mark.dispupdate();
 	}
 	for(DisplayIcon icon : icons)
 	    icon.dispupdate();
@@ -713,9 +931,10 @@ public class MiniMap extends Widget {
 	    if(dgrid == null)
 		continue;
 	    for(DisplayMarker mark : dgrid.markers(true)) {
-		if(filter(mark))
+		if((mark.sc == null) || filter(mark))
 		    continue;
-		mark.draw(g, mark.m.tc.sub(dloc.tc).div(scalef()).add(hsz));
+        mark.sc = mark.m.tc.sub(dloc.tc).div(scalef()).add(hsz);
+		mark.draw(g, mark.sc);
 		if (!compact) {
 			if (OptWnd.showMapMarkerNamesCheckBox.a)
 			g.image(DisplayMarker.titleTexMap.get(mark.tip.text), mark.m.tc.sub(dloc.tc).div(scalef()).add(hsz).add(-mark.tip.text.length()*3,-30));
@@ -852,7 +1071,7 @@ public class MiniMap extends Widget {
     }
 
     private static boolean isMineSupport(Gob gob) {
-        return gob.msRadSize > 0;
+        return GroundSupportOverlay.supportsMineCoverage(gob);
     }
 
     private void performMineSupportUpdate() {
@@ -871,7 +1090,7 @@ public class MiniMap extends Widget {
 
         ui.sess.glob.oc.gobAction(gob -> {
             if (isMineSupport(gob)) {
-                overlay.addTilesInRadius(gob.rc, gob.msRadSize);
+                overlay.addGobCoverage(gob);
                 mineSupportGobIds.add(gob.id);
             }
         });
@@ -904,7 +1123,7 @@ public class MiniMap extends Widget {
         mineSupportCallback = new OCache.ChangeCallback() {
             @Override
             public void added(Gob gob) {
-                if (OptWnd.showMineSupportCoverageCheckBox != null && OptWnd.showMineSupportCoverageCheckBox.a && isMineSupport(gob)) {
+                if (OptWnd.showMineSupportCoverageCheckBox != null && OptWnd.showMineSupportCoverageCheckBox.a) {
                     requestMineSupportUpdate();
                 }
             }
@@ -948,10 +1167,8 @@ public class MiniMap extends Widget {
     }
 
     public void draw(GOut g) {
-	Location loc = this.curloc;
-	if(loc == null)
+	if(dloc == null)
 	    return;
-	redisplay(loc);
 	remparty();
 	drawparts(g);
     }
@@ -1021,9 +1238,11 @@ public class MiniMap extends Widget {
 	    if(dgrid == null)
 		continue;
 	    for(DisplayMarker mark : dgrid.markers(false)) {
-		if((mark.hit != null) && mark.hit.contains(tc.sub(mark.m.tc).div(scalef())) && !filter(mark))
+        try {
+		if(mark.icon().checkhit(tc.sub(mark.m.tc).div(scalef())) && !filter(mark))
 		    return(mark);
-	    }
+	    } catch(Loading l){}
+        }
 	}
 	return(null);
     }
@@ -1033,8 +1252,10 @@ public class MiniMap extends Widget {
 	    try {
 		if(icon.markchecked)
 		    continue;
+		GobIcon aicon = icon.attr;
+		Resource res = aicon.res.get();
 		GobIcon.Icon micon = icon.icon;
-		if(!icon.conf.getmarkablep() || !(micon instanceof GobIcon.ImageIcon)) {
+		if(!icon.conf.getmarkablep()) {
 		    icon.markchecked = true;
 		    continue;
 		}
@@ -1048,16 +1269,19 @@ public class MiniMap extends Widget {
 		    if(info == null)
 			continue;
 		    Coord sc = tc.add(info.sc.sub(obg.gc).mul(cmaps));
-		    SMarker prev = file.smarker(micon.res.name, info.seg, sc);
+		    SMarker prev = file.smarker(res.name, info.seg, sc);
 		    if(prev == null) {
 			if(icon.conf.getmarkp()) {
-			    Resource.Tooltip tt = micon.res.flayer(Resource.tooltip);
-			    mid = new SMarker(info.seg, sc, tt.t, 0, new Resource.Saved(Resource.remote(), micon.res.name, micon.res.ver));
+			    mid = new SMarker(file, info.seg, sc, micon.name(), UID.nil, new Resource.Saved(Resource.remote(), res.name, res.ver), aicon.sdt);
 			    file.add(mid);
 			} else {
 			    mid = null;
 			}
 		    } else {
+			if(!Arrays.equals(prev.data, aicon.sdt)) {
+			    prev.data = aicon.sdt;
+			    file.update(prev);
+			}
 			mid = prev;
 		    }
 		} finally {
@@ -1183,56 +1407,66 @@ public class MiniMap extends Widget {
 	return(true);
     }
 
-    private Text lasttip = null;
-    public Object tooltip(Coord c, Widget prev) {
-	DisplayGrid grid = gridat(c);
-	String tname = null, oname = null;
-	try {
-	    if((grid != null) && (grid.dc != null)) {
-		DataGrid dgrid = grid.gref.get();
-		if(dgrid != null) {
-            Coord gc = c.sub(grid.dc).div(1 << dmag);
-		    gc = Area.sized(cmaps).closest(gc); /* XXX: This should not be necessary. */
-		    TileInfo tile = dgrid.tilesets[dgrid.gettile(gc)];
-		    if(tile != null) {
-			Resource tres = tile.res.get();
-			Resource.Tooltip tt = tres.layer(Resource.tooltip);
-			if(tt != null)
-			    tname = tt.t;
-		    }
+    public boolean mousehover(MouseHoverEvent ev, boolean hovering) {
+	boolean ret = false;
+	if(hovering) {
+	    for(ListIterator<DisplayIcon> it = icons.listIterator(icons.size()); it.hasPrevious();) {
+		DisplayIcon disp = it.previous();
+		if(disp.sc == null)
+		    continue;
+		Coord ic = ev.c.sub(disp.sc);
+		if(disp.icon.hover(ic, hovering && disp.icon.checkhit(ic) && !filter(disp))) {
+		    hovering = false;
+		    ret = true;
 		}
 	    }
-	} catch(Loading l) {
-	    tname = "...";
-	}
-	Location mloc = xlate(c);
-	if(mloc != null) {
-	    DisplayIcon icon = iconat(c);
-	    DisplayMarker mark = markerat(mloc.tc);
-	    if(icon != null) {
-		if(icon.icon != null)
-		    oname = icon.icon.name();
-	    } else if(mark != null) {
-		oname = mark.tip.text;
+	    for(DisplayGrid dgrid : display) {
+		if(dgrid == null)
+		    continue;
+		for(DisplayMarker mark : dgrid.markers(false)) {
+		    if(mark.sc == null)
+			continue;
+		    try {
+			GobIcon.Icon icon = mark.icon();
+			Coord ic = ev.c.sub(mark.sc);
+			if(icon.hover(ic, hovering && icon.checkhit(ic) && !filter(mark))) {
+			    hovering = false;
+			    ret = true;
+			}
+		    } catch(Loading l) {}
+		}
 	    }
 	}
-	if((tname != null) || (oname != null)) {
-	    StringBuilder buf = new StringBuilder();
-	    if(oname != null)
-		buf.append(RichText.Parser.quote(oname));
-	    if(tname != null) {
-		if(buf.length() > 0)
-		    buf.append("\n");
-		buf.append("Terrain: $col[255,255,128]{" + RichText.Parser.quote(tname) + "}");
-	    }
-	    String tip = buf.toString();
-	    if((lasttip == null) || !lasttip.text.equals(tip))
-		lasttip = RichText.render(tip, 0);
-	} else {
-	    lasttip = null;
-	}
-	if(lasttip != null)
-	    return(lasttip);
+	return(ret);
+    }
+
+    private Tex lasttip = null;
+    private Object lastobjid = null;
+    public Object tooltip(Coord c, Widget prev) {
+        Location mloc = xlate(c);
+        Supplier<BufferedImage> objtip = null;
+        Object objid = null;
+        if(dloc != null) {
+            DisplayMarker mark = markerat(mloc.tc);
+            DisplayIcon icon = iconat(c);
+            if(icon != null) {
+                if(icon.icon != null) {
+                    objid = icon.icon;
+                    objtip = () -> Text.render(icon.icon.name()).img;
+                }
+            } else if(mark != null) {
+                objid = mark;
+                objtip = mark::tooltip;
+            }
+            if (objtip != null) {
+                if (lasttip == null || lastobjid != objid) {
+                    lasttip = new TexI(ItemInfo.catimgs(0, objtip.get()));
+                    lastobjid = objid;
+                }
+                return(lasttip);
+            } else
+                lasttip = null;
+        }
 	return(super.tooltip(c, prev));
     }
 

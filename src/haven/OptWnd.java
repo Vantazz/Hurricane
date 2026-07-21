@@ -40,6 +40,7 @@ import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.UnsupportedAudioFileException;
 import java.awt.*;
+import java.util.function.*;
 import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
 import java.io.File;
@@ -54,6 +55,7 @@ public class OptWnd extends Window {
     public final Panel main;
 	public final Panel advancedSettings;
     public Panel current;
+	private PButton videoButton, audioButton, keybindButton;
 	private static final ScheduledExecutorService skyboxExecutor = Executors.newSingleThreadScheduledExecutor();
 	private static Future<?> skyboxFuture;
 	public static final Color msgGreen = new Color(8, 211, 0);
@@ -63,7 +65,6 @@ public class OptWnd extends Window {
 	public static FlowerMenuAutoSelectManagerWindow flowerMenuAutoSelectManagerWindow;
 	public static AutoDropManagerWindow autoDropManagerWindow;
 	AlarmWindow alarmWindow;
-	public static GSettings currentgprefs;
 	public static final Map<String, Color> improvedOpeningsImageColor =	new ConcurrentHashMap<>(4);
 
     public void chpanel(Panel p) {
@@ -82,25 +83,51 @@ public class OptWnd extends Window {
     }
 
     public class PButton extends Button {
-	public final Panel tgt;
+	public final Supplier<Panel> tgt;
 	public final int key;
+	private Panel actual = null;
 	public String newCap; // ND: Used to change the title of the options window
 
-//	public PButton(int w, String title, int key, Panel tgt) {
-//	    super(w, title, false);
-//	    this.tgt = tgt;
-//	    this.key = key;
-//	}
+    public PButton(int w, String title, int key, Supplier<Panel> tgt) {
+        super(w, title, false);
+        this.tgt = tgt;
+        this.key = key;
+    }
 
-	public PButton(int w, String title, int key, Panel tgt, String newCap) {
-		super(w, title, false);
-		this.tgt = tgt;
-		this.key = key;
-		this.newCap = newCap;
+	public PButton(int w, String title, int key, Panel tgt) {
+	    super(w, title, false);
+	    this.tgt = null;
+	    this.key = key;
+	    this.actual = tgt;
+	}
+
+    public PButton(int w, String title, int key, Panel tgt, String newCap) {
+        super(w, title, false);
+        this.tgt = null;
+        this.key = key;
+        this.actual = tgt;
+        this.newCap = newCap;
+    }
+
+        public PButton(int w, String title, int key, Supplier<Panel> tgt, String newCap) {
+            super(w, title, false);
+            this.tgt = tgt;
+            this.key = key;
+            this.newCap = newCap;
+        }
+
+	private Panel getpanel() {
+	    if(actual == null)
+		actual = OptWnd.this.add(tgt.get(), Coord.z);
+	    return(actual);
+	}
+
+	public void preload() {
+	    getpanel();
 	}
 
 	public void click() {
-	    chpanel(tgt);
+	    chpanel(getpanel());
 		OptWnd.this.cap = newCap;
 	}
 
@@ -130,9 +157,10 @@ public class OptWnd extends Window {
 	private final Widget back;
 	private CPanel curcf;
 
-	public VideoPanel(Panel prev) {
+	public VideoPanel(UI ui, Panel prev) {
 	    super();
 		back = add(new PButton(UI.scale(200), "Back", 27, prev, "Options            "));
+        resetcf(ui);
 		pack(); // ND: Fixes top bar not being fully draggable the first time I open the video panel. Idfk.
 	}
 
@@ -272,7 +300,7 @@ public class OptWnd extends Window {
 				    error(e.getMessage());
 				    return;
 				}
-				resetcf();
+				resetcf(ui);
 			    }
 			};
 		    prev = grp.add("Global", prev.pos("bl").adds(5, 2));
@@ -335,7 +363,7 @@ public class OptWnd extends Window {
 				if(!done[0])
 				    return;
 				try {
-				    ui.setgprefs(prefs = prefs.update(null, prefs.syncmode, JOGLPanel.SyncMode.values()[btn]));
+				    ui.setgprefs(prefs = prefs.update(null, prefs.syncmode, GSettings.SyncMode.values()[btn]));
 				} catch(GSettings.SettingException e) {
 				    error(e.getMessage());
 				    return;
@@ -408,11 +436,11 @@ public class OptWnd extends Window {
 
 	public void draw(GOut g) {
 	    if((curcf == null) || (ui.gprefs != curcf.prefs))
-		resetcf();
+		resetcf(ui);
 	    super.draw(g);
 	}
 
-	private void resetcf() {
+	private void resetcf(UI ui) {
 	    if(curcf != null)
 		curcf.destroy();
 	    curcf = add(new CPanel(ui.gprefs), 0, 0);
@@ -436,17 +464,18 @@ public class OptWnd extends Window {
     public static HSlider miningSoundVolumeSlider;
     public static HSlider doomBellCapSoundVolumeSlider;
 	private final int audioSliderWidth = 220;
-	public static HSlider themeSongVolumeSlider;
+	public static HSlider customClientMusicVolumeSlider;
     public static HSlider weatherSoundVolumeSlider;
     public static HSlider knarrSoundVolumeSlider;
 
     public class AudioPanel extends Panel {
-	public AudioPanel(Panel back) {
-		Widget leftColumn, rightColumn;
-		leftColumn = add(new Label("Master audio volume"), 179, 0);
-		leftColumn = add(new HSlider(UI.scale(460), 0, 1000, (int)(Audio.volume * 1000)) {
+	public AudioPanel(UI ui, Panel back) {
+        Widget leftColumn, rightColumn;
+	    Audio.Root sys = ui.audio.sys;
+        leftColumn = add(new Label("Master audio volume"), UI.scale(179, 0));
+        leftColumn = add(new HSlider(UI.scale(460), 0, 1000, (int)(sys.volume() * 1000)) {
 		    public void changed() {
-			Audio.setvolume(val / 1000.0);
+			sys.volume(val / 1000.0);
 		    }
 		}, leftColumn.pos("bl").adds(0, 2).x(0));
 
@@ -462,23 +491,18 @@ public class OptWnd extends Window {
 		}, leftColumn.pos("bl").adds(0, 2));
 
 
-		leftColumn = add(new Label("Background Music Volume (Custom Client)"), leftColumn.pos("bl").adds(0, 5));
-		leftColumn = add(themeSongVolumeSlider = new HSlider(UI.scale(220), 0, 100, Utils.getprefi("themeSongVolume", 40)) {
+		leftColumn = add(new Label("Custom Client Music Volume (In-game)"), leftColumn.pos("bl").adds(0, 5));
+		leftColumn = add(customClientMusicVolumeSlider = new HSlider(UI.scale(220), 0, 100, Utils.getprefi("customClientMusicVolume", 40)) {
 			protected void attach(UI ui) {
 				super.attach(ui);
 			}
 			public void changed() { // ND: I hate hardcoding stuff but OH WELL
-				if (LoginScreen.mainThemeClip != null) ((Audio.VolAdjust) LoginScreen.mainThemeClip).vol = val/100d;
-				if (LoginScreen.charSelectThemeClip != null) ((Audio.VolAdjust) LoginScreen.charSelectThemeClip).vol = val/100d;
 				if (GameUI.cabinThemeClip != null) ((Audio.VolAdjust) GameUI.cabinThemeClip).vol = val/100d;
 				if (GameUI.caveThemeClip != null) ((Audio.VolAdjust) GameUI.caveThemeClip).vol = val/100d;
 				if (GameUI.fishingThemeClip != null) ((Audio.VolAdjust) GameUI.fishingThemeClip).vol = val/100d;
 				if (GameUI.hookahThemeClip != null) ((Audio.VolAdjust) GameUI.hookahThemeClip).vol = val/100d;
 				if (GameUI.feastingThemeClip != null) ((Audio.VolAdjust) GameUI.feastingThemeClip).vol = val/100d;
-
-				if (LoginScreen.themeSongVolumeSlider != null) LoginScreen.themeSongVolumeSlider.val = val;
-				if (Charlist.themeSongVolumeSlider != null) Charlist.themeSongVolumeSlider.val = val;
-				Utils.setprefi("themeSongVolume", val);
+				Utils.setprefi("customClientMusicVolume", val);
 			}
 		}, leftColumn.pos("bl").adds(0, 2));
 		leftColumn = add(new Label("Background Music Theme:"), leftColumn.pos("bl").adds(0, 6).x(0));
@@ -507,7 +531,7 @@ public class OptWnd extends Window {
 						Utils.setprefi("backgroundMusicTheme", i);
 					}
 				}
-				GameUI.settingStopAllThemes();
+				GameUI.settingStopAllThemes(ui);
 			}
 		}, leftColumn.pos("ur").adds(0, 1));
 
@@ -550,19 +574,19 @@ public class OptWnd extends Window {
 	    {
 		Label dpy = new Label("");
 		addhlp(leftColumn.pos("bl").adds(0, 2).x(0), UI.scale(5),
-			leftColumn = new HSlider(UI.scale(460-40), Math.round(Audio.fmt.getSampleRate() * 0.05f), Math.round(Audio.fmt.getSampleRate() / 4), Audio.bufsize()) {
-			   protected void added() {
-			   dpy();
-			   }
-			   void dpy() {
-			   dpy.settext(Math.round((this.val * 1000) / Audio.fmt.getSampleRate()) + " ms");
-			   }
-			   public void changed() {
-			   Audio.bufsize(val, true);
-			   dpy();
-			   }
-		   	}, dpy);
-			leftColumn.tooltip = audioLatencyTooltip;
+                leftColumn = new HSlider(UI.scale(420), Math.round(Audio.SAMPLE_RATE * 0.05f), Math.round(Audio.SAMPLE_RATE / 4), sys.bufsize()) {
+			       protected void added() {
+				   dpy();
+			       }
+			       void dpy() {
+				   dpy.settext(Math.round((this.val * 1000) / Audio.SAMPLE_RATE) + " ms");
+			       }
+			       public void changed() {
+				   sys.bufsize(val);
+				   dpy();
+			       }
+			   }, dpy);
+            leftColumn.tooltip = audioLatencyTooltip;
 	    }
 
 		leftColumn = add(new Label("Other Sound Settings"), leftColumn.pos("bl").adds(177, 20));
@@ -766,7 +790,7 @@ public class OptWnd extends Window {
 		final double smin = 1, smax = Math.floor(UI.maxscale() / gran) * gran;
 		final int steps = (int)Math.round((smax - smin) / gran);
 		addhlp(leftColumn.pos("bl").adds(0, 4), UI.scale(5),
-		       leftColumn = new HSlider(UI.scale(160), 0, steps, (int)Math.round(steps * (Utils.getprefd("uiscale", 1.0) - smin) / (smax - smin))) {
+		       leftColumn = new HSlider(UI.scale(160), 0, steps, (int)Math.round(steps * (UI.scale(1.0) - smin) / (smax - smin))) {
 			       protected void added() {
 				   dpy();
 			       }
@@ -785,7 +809,7 @@ public class OptWnd extends Window {
 		leftColumn = add(showFramerateCheckBox = new CheckBox("Show Framerate"){
 			{a = (Utils.getprefb("showFramerate", true));}
 			public void changed(boolean val) {
-				GLPanel.Loop.showFramerate = val;
+				UILoop.showFramerate = val;
 				Utils.setprefb("showFramerate", val);
 			}
 		}, leftColumn.pos("bl").adds(0, 18));
@@ -907,13 +931,13 @@ public class OptWnd extends Window {
 				a = val;
 				if (val) {
 					try {
-						File file = new File(haven.MainFrame.gameDir + "res/customclient/sfx/CurioFinished.wav");
+						File file = new File(haven.Client.gameDir + "res/customclient/sfx/CurioFinished.wav");
 						if (file.exists()) {
 							AudioInputStream in = AudioSystem.getAudioInputStream(file);
 							AudioFormat tgtFormat = new AudioFormat(AudioFormat.Encoding.PCM_SIGNED, 44100, 16, 2, 4, 44100, false);
 							AudioInputStream pcmStream = AudioSystem.getAudioInputStream(tgtFormat, in);
 							Audio.CS klippi = new Audio.PCMClip(pcmStream, 2, 2);
-							((Audio.Mixer) Audio.player.stream).add(new Audio.VolAdjust(klippi, 0.8));
+                            ui.globalSfxPlay(new Audio.VolAdjust(klippi, 0.8));
 						}
 					} catch (Exception e) {
 					}
@@ -1787,7 +1811,7 @@ public class OptWnd extends Window {
                 ChaseVectorSprite.ENEMYCOLOR = enemyVectorColorOptionWidget.currentColor;
             }), enemyVectorColorOptionWidget.pos("ur").adds(16, 0)).tooltip = resetButtonTooltip;
 
-			
+
 
 			Widget backButton;
 			add(backButton = new PButton(UI.scale(200), "Back", 27, back, "Advanced Settings"), leftColumn.pos("bl").adds(0, 33).x(0));
@@ -2017,6 +2041,7 @@ public class OptWnd extends Window {
 	public static CheckBox showMoundBedsRadiiCheckBox;
 	public static CheckBox showBarrelContentsTextCheckBox;
 	public static CheckBox showIconSignTextCheckBox;
+    public static CheckBox showProduceSackTextCheckBox;
 	public static CheckBox showCheeseRacksTierTextCheckBox;
 	public static CheckBox highlightCliffsCheckBox;
 	public static ColorOptionWidget highlightCliffsColorOptionWidget;
@@ -2352,8 +2377,8 @@ public class OptWnd extends Window {
                             GroundSupportOverlay.getInstance().setMap(ui.sess.glob.map);
                             ui.gui.map.enol(GroundSupportOverlay.TAG);
                             ui.sess.glob.oc.gobAction(gob -> {
-                                if (gob.msRadSize > 0) {
-                                    GroundSupportOverlay.getInstance().addTilesInRadius(gob.rc, gob.msRadSize);
+                                if (GroundSupportOverlay.supportsMineCoverage(gob)) {
+                                    GroundSupportOverlay.getInstance().addGobCoverage(gob);
                                 }
                             });
                         } else {
@@ -2380,8 +2405,8 @@ public class OptWnd extends Window {
                             GroundSupportOverlay.getInstance().setMap(ui.sess.glob.map);
                             ui.gui.map.enol(GroundSupportOverlay.TAG);
                             ui.sess.glob.oc.gobAction(gob -> {
-                                if (gob.msRadSize > 0) {
-                                    GroundSupportOverlay.getInstance().addTilesInRadius(gob.rc, gob.msRadSize);
+                                if (GroundSupportOverlay.supportsMineCoverage(gob)) {
+                                    GroundSupportOverlay.getInstance().addGobCoverage(gob);
                                 }
                             });
                         }
@@ -2404,8 +2429,8 @@ public class OptWnd extends Window {
                             GroundSupportOverlay.getInstance().setMap(ui.sess.glob.map);
                             ui.gui.map.enol(GroundSupportOverlay.TAG);
                             ui.sess.glob.oc.gobAction(gob -> {
-                                if (gob.msRadSize > 0) {
-                                    GroundSupportOverlay.getInstance().addTilesInRadius(gob.rc, gob.msRadSize);
+                                if (GroundSupportOverlay.supportsMineCoverage(gob)) {
+                                    GroundSupportOverlay.getInstance().addGobCoverage(gob);
                                 }
                             });
                         }
@@ -2788,6 +2813,16 @@ public class OptWnd extends Window {
 				}
 			}, rightColumn.pos("bl").adds(0, 2));
 			showIconSignTextCheckBox.tooltip = showIconSignTextTooltip;
+            rightColumn = add(showProduceSackTextCheckBox = new CheckBox("Show Produce Sack Text"){
+                {a = (Utils.getprefb("showProduceSackText", true));}
+                public void changed(boolean val) {
+                    Utils.setprefb("showProduceSackText", val);
+                    if (ui != null && ui.gui != null){
+                        ui.gui.optionInfoMsg("Produce Sack Text is now " + (val ? "SHOWN" : "HIDDEN") + "!", (val ? msgGreen : msgGray), Audio.resclip(val ? Toggle.sfxon : Toggle.sfxoff));
+                    }
+                }
+            }, rightColumn.pos("bl").adds(0, 2));
+            showProduceSackTextCheckBox.tooltip = showProduceSackTextTooltip;
 			rightColumn = add(showCheeseRacksTierTextCheckBox = new CheckBox("Show Cheese Racks Tier Text"){
 				{a = (Utils.getprefb("showCheeseRacksTierText", false));}
 				public void changed(boolean val) {
@@ -3083,8 +3118,8 @@ public class OptWnd extends Window {
 		Label topNote = new Label("Don't use the same keys on multiple Keybinds!");
 		topNote.setcolor(Color.RED);
 		y = adda(topNote, UI.scale(155), y, 0.5, 0.0).pos("bl").adds(0, 5).y;
-		y = adda(new Label("If you do that, only one of them will work. God knows which."), 310 / 2, y, 0.5, 0.0).pos("bl").adds(0, 5).y;
-		Scrollport scroll = add(new Scrollport(UI.scale(new Coord(310, 360))), 0, 60);
+		y = adda(new Label("If you do that, only one of them will work. God knows which."), UI.scale(155), y, 0.5, 0.0).pos("bl").adds(0, 5).y;
+		Scrollport scroll = add(new Scrollport(UI.scale(310, 360)), UI.scale(0, 60));
 	    Widget cont = scroll.cont;
 	    Widget prev;
 	    y = 0;
@@ -3212,6 +3247,7 @@ public class OptWnd extends Window {
 		y = addbtn(cont, "Show Bee Skep Harvest Icons", GameUI.kb_toggleBeeSkepIcons, y);
 		y = addbtn(cont, "Show Barrel Contents Text", GameUI.kb_toggleBarrelContentsText, y);
 		y = addbtn(cont, "Show Icon Sign Text", GameUI.kb_toggleIconSignText, y);
+        y = addbtn(cont, "Show Produce Sack Text", GameUI.kb_toggleProduceSackText, y);
 		y = addbtn(cont, "Show Cheese Racks Tier Text", GameUI.kb_toggleCheeseRacksTierText, y);
 		y = addbtn(cont, "Show Objects Speed", GameUI.kb_toggleSpeedInfo, y);
 		y = addbtn(cont, "Hide/Show Cursor Item", GameUI.kb_toggleCursorItem, y);
@@ -4692,7 +4728,7 @@ public class OptWnd extends Window {
 				public boolean mousedown(MouseDownEvent ev) {
 					if (ev.b != 1)
 						return true;
-					File file = new File(haven.MainFrame.gameDir + "AlarmSounds/" + finalFilename.buf.line() + ".wav");
+					File file = new File(haven.Client.gameDir + "AlarmSounds/" + finalFilename.buf.line() + ".wav");
 					if (!file.exists() || file.isDirectory()) {
 						if (ui != null && ui.gui != null)
 							ui.gui.msg("Error while playing an alarm, file " + file.getAbsolutePath() + " does not exist!", Color.WHITE);
@@ -4703,7 +4739,7 @@ public class OptWnd extends Window {
 						AudioFormat tgtFormat = new AudioFormat(AudioFormat.Encoding.PCM_SIGNED, 44100, 16, 2, 4, 44100, false);
 						AudioInputStream pcmStream = AudioSystem.getAudioInputStream(tgtFormat, in);
 						Audio.CS clip = new Audio.PCMClip(pcmStream, 2, 2);
-						((Audio.Mixer) Audio.player.stream).add(new Audio.VolAdjust(clip, finalVolume.val / 50.0));
+                        ui.globalSfxPlay(new Audio.VolAdjust(clip, finalVolume.val / 50.0));
 					} catch (UnsupportedAudioFileException | IOException e) {
 						e.printStackTrace();
 					}
@@ -5093,15 +5129,14 @@ public class OptWnd extends Window {
 	autoDropManagerWindow = new AutoDropManagerWindow();
 	flowerMenuAutoSelectManagerWindow = new FlowerMenuAutoSelectManagerWindow();
 	main = add(new Panel());
-	Panel video = add(new VideoPanel(main));
-	Panel audio = add(new AudioPanel(main));
-	Panel keybind = add(new BindingPanel(main));
 
 	int y = UI.scale(6);
 	Widget prev;
-	y = main.add(new PButton(UI.scale(200), "Video Settings", -1, video, "Video Settings"), 0, y).pos("bl").adds(0, 5).y;
-	y = main.add(new PButton(UI.scale(200), "Audio Settings", -1, audio, "Audio Settings"), 0, y).pos("bl").adds(0, 5).y;
-	y = main.add(new PButton(UI.scale(200), "Keybindings (Hotkeys)", -1, keybind, "Keybindings (Hotkeys)"), 0, y).pos("bl").adds(0, 5).y;
+//	y = main.add(new PButton(UI.scale(200), "Interface settings", 'v', () -> new InterfacePanel(main)), 0, y).pos("bl").adds(0, 5).y;
+//	y += UI.scale(60);
+	y = main.add(videoButton = new PButton(UI.scale(200), "Video settings", 'v', () -> new VideoPanel(ui, main), "Video Settings"), 0, y).pos("bl").adds(0, 5).y;
+	y = main.add(audioButton = new PButton(UI.scale(200), "Audio settings", 'a', () -> new AudioPanel(ui, main), "Audio Settings"), 0, y).pos("bl").adds(0, 5).y;
+	y = main.add(keybindButton = new PButton(UI.scale(200), "Keybindings", 'k', () -> new BindingPanel(main), "Keybindings (Hotkeys)"), 0, y).pos("bl").adds(0, 5).y;
 	y += UI.scale(20);
 
 	advancedSettings = add(new Panel());
@@ -5170,7 +5205,7 @@ public class OptWnd extends Window {
 	    }), 0, y).pos("bl").adds(0, 5).y;
 	}
 	y = main.add(new Button(UI.scale(200), "Close", false).action(() -> {
-		    OptWnd.this.hide();
+		    OptWnd.this.reqclose();
 	}), 0, y).pos("bl").adds(0, 5).y;
 	this.main.pack();
 
@@ -5181,13 +5216,9 @@ public class OptWnd extends Window {
 	this(true);
     }
 
-    public void wdgmsg(Widget sender, String msg, Object... args) {
-	if((sender == this) && (msg == "close")) {
-	    hide();
-		cap = "Options            ";
-	} else {
-	    super.wdgmsg(sender, msg, args);
-	}
+    public void reqclose() {
+	hide();
+	cap = "Options            ";
     }
 
     public void show() {
@@ -5364,6 +5395,9 @@ public class OptWnd extends Window {
 	private static final Object showIconSignTextTooltip = RichText.render("This adds text on top of icon signs, that shows the name of the currently displayed icon. Empty signs won't show any text." +
 			"\n" +
 			"\n$col[218,163,0]{Keybind:} $col[185,185,185]{This can also be toggled using a keybind.}", UI.scale(300));
+    private static final Object showProduceSackTextTooltip = RichText.render("This adds text on top of produce sacks, that shows the name of the currently displayed icon. Empty sacks won't show any text." +
+            "\n" +
+            "\n$col[218,163,0]{Keybind:} $col[185,185,185]{This can also be toggled using a keybind.}", UI.scale(300));
 	private static final Object showCheeseRacksTierTextTooltip = RichText.render("This adds text on top of each cheese tray inside cheese racks, that shows the current tier of the cheese present in the tray." +
 			"\n" +
 			"\n$col[185,185,185]{Unfortunately, the server only sends the tier info, so the client can't tell which exact cheese is in the trays.}" +
@@ -5589,8 +5623,9 @@ public class OptWnd extends Window {
 	@Override
 	protected void attached() {
 		super.attached();
-		if (ui != null)
-			currentgprefs = ui.gprefs;
+		videoButton.preload();
+		audioButton.preload();
+		keybindButton.preload();
 		if (ui.gui != null) {
 			ui.gui.add(autoDropManagerWindow); // ND: this.parent.parent is root widget in login screen or gui in game.
 			autoDropManagerWindow.hide();

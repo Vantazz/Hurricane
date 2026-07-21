@@ -26,6 +26,7 @@
 
 package haven;
 
+import haven.automated.InventorySorter;
 import haven.automated.StackAllItems;
 import haven.automated.UnstackAllItems;
 import haven.automated.mapper.MappingClient;
@@ -64,6 +65,7 @@ public class Window extends Widget {
     public static final Coord dlmrgn = UI.scale(10, 10); // ND: Margin set for LARGE windows, between the content and window edge
     public static final Coord dsmrgn = UI.scale(4, 4); // ND: margin set for SMALL windows, between the content and window edge
     public static final BufferedImage ctex = Resource.loadsimg("gfx/hud/fonttex");
+    public static final BufferedImage ctexUnfocused = Resource.loadsimg("gfx/hud/fonttexUnfocused");
     @Deprecated public static final Text.Furnace cf = DefaultDeco.cf;
     @Deprecated public static final Text.Furnace ncf = DefaultDeco.ncf;
     public static final IBox wbox = new IBox.Scaled("gfx/hud/wnd", "tl", "tr", "bl", "br", "extvl", "extvr", "extht", "exthb") {
@@ -88,6 +90,14 @@ public class Window extends Widget {
     Resource.loadsimg("gfx/hud/wnd/lg/unstackbtnu"),
     Resource.loadsimg("gfx/hud/wnd/lg/unstackbtnd"),
     Resource.loadsimg("gfx/hud/wnd/lg/unstackbtnh")};
+    private static final BufferedImage[] sortbtni = new BufferedImage[] {
+    Resource.loadsimg("gfx/hud/wnd/lg/sortbtnu"),
+    Resource.loadsimg("gfx/hud/wnd/lg/sortbtnd"),
+    Resource.loadsimg("gfx/hud/wnd/lg/sortbtnh")};
+	private static final BufferedImage[] extlistbtni = new BufferedImage[] {
+    Resource.loadsimg("gfx/hud/wnd/lg/qlistbtnu"),
+    Resource.loadsimg("gfx/hud/wnd/lg/qlistbtnd"),
+    Resource.loadsimg("gfx/hud/wnd/lg/qlistbtnh")};
     public Deco deco;
     public String cap;
     public TexRaw gbuf = null;
@@ -145,18 +155,20 @@ public class Window extends Widget {
      }
 
     if (deco instanceof DefaultDeco) {
-        if (cap != null && Arrays.stream(Config.EXCLUDED_INVENTORY_WINDOWS).noneMatch(cap::equals)) {
-            if (((DefaultDeco) deco).stackbtn != null)
-                ((DefaultDeco) deco).stackbtn.visible = true;
-            if (((DefaultDeco) deco).unstackbtn != null)
-                ((DefaultDeco) deco).unstackbtn.visible = true;
-        }
+        ((DefaultDeco) deco).refreshInventoryButtons();
     }
 
     }
 
     public void chcap(String cap) {
 	this.cap = cap;
+	attachLocalExtInventory(getchild(Inventory.class));
+	if(deco instanceof DefaultDeco)
+	    ((DefaultDeco) deco).refreshInventoryButtons();
+    }
+
+    private boolean shouldHaveInventoryButtons() {
+	return cap != null && Arrays.stream(Config.EXCLUDED_INVENTORY_WINDOWS).noneMatch(cap::equals);
     }
 
     public void chdeco(Deco deco) {
@@ -207,12 +219,12 @@ public class Window extends Widget {
 
     public static class DefaultDeco extends DragDeco {
 	public static final Text.Forge cf =  new PUtils.BlurFurn(new PUtils.TexFurn(new Text.Foundry(Text.fraktur, 15).aa(true), ctex),
-								   UI.rscale(0.75), UI.rscale(1.0), new Color(96, 96, 0));
-	public static final Text.Forge ncf = new PUtils.BlurFurn(new PUtils.TexFurn(new Text.Foundry(Text.fraktur, 15).aa(true), ctex),
+								   UI.rscale(0.75), UI.rscale(1.0), Color.BLACK);
+	public static final Text.Forge ncf = new PUtils.BlurFurn(new PUtils.TexFurn(new Text.Foundry(Text.fraktur, 15).aa(true), ctexUnfocused),
 								   UI.rscale(0.75), UI.rscale(1.0), Color.BLACK);
 	public final boolean lg;
 	public final IButton cbtn;
-    public IButton stackbtn, unstackbtn;
+    public IButton extlistbtn, stackbtn, unstackbtn, sortbtn;
 	public boolean dragsize, cfocus;
 	public Area aa, ca;
 	public Coord cptl = Coord.z, cpsz = Coord.z;
@@ -239,11 +251,17 @@ public class Window extends Widget {
 	    resize(wsz);
 	    ca = Area.sized(tlm, csz);
 	    aa = Area.sized(ca.ul.add(mrgn), asz);
-		cbtn.c = Coord.of(sz.x - cbtn.sz.x - UI.scale(9), - UI.scale(10)); // ND: UI Window close button location
-        if (stackbtn != null)
-            stackbtn.c = Coord.of(sz.x - cbtn.sz.x - UI.scale(40), - UI.scale(10));
+//		int extra = inventoryExtraWidth();
+		int anchor = sz.x;
+		cbtn.c = Coord.of(anchor - cbtn.sz.x - UI.scale(9), -UI.scale(10));
+		if (extlistbtn != null)
+			extlistbtn.c = Coord.of(anchor - cbtn.sz.x - UI.scale(29), -UI.scale(10));
+        if (sortbtn != null)
+            sortbtn.c = Coord.of(anchor - cbtn.sz.x - UI.scale(49), - UI.scale(10));
         if (unstackbtn != null)
-            unstackbtn.c = Coord.of(sz.x - cbtn.sz.x - UI.scale(59), - UI.scale(10));
+            unstackbtn.c = Coord.of(anchor - cbtn.sz.x - UI.scale(69), -UI.scale(10));
+        if (stackbtn != null)
+            stackbtn.c = Coord.of(anchor - cbtn.sz.x - UI.scale(88), -UI.scale(10));
 		cpsz = Coord.of((int)(wsz.x*0.95), cm.sz().y).sub(cptl); // ND: changed this to make the window top bar fully draggable WHEN RESIZED (for instance, buddy window)
 	}
 
@@ -360,29 +378,132 @@ public class Window extends Widget {
 	    return(ca.contains(c) || (c.isect(cptl, cpsz) && (cm.back.getRaster().getSample(cpc.x % cm.back.getWidth(), cpc.y, 3) >= 128)));
 	}
 
+	private Inventory findInventory() {
+		if (!(parent instanceof Window))
+			return null;
+
+		Window wnd = (Window) parent;
+		for (Widget w = wnd.child; w != null; w = w.next) {
+			if (w == wnd.deco)
+				continue;
+            Inventory inv = Inventory.fromWidget(w);
+            if (inv != null)
+                return inv;
+		}
+		return null;
+	}
+
+	private ExtInventory findExtInventory() {
+		if (!(parent instanceof Window))
+			return null;
+
+		Window wnd = (Window) parent;
+		for (Widget w = wnd.child; w != null; w = w.next) {
+			if (w == wnd.deco)
+				continue;
+			if (w instanceof ExtInventory)
+				return (ExtInventory) w;
+		}
+		return null;
+	}
+
+	private int inventoryExtraWidth() {
+		if (!(parent instanceof Window))
+			return 0;
+
+		Window wnd = (Window) parent;
+		for (Widget w = wnd.child; w != null; w = w.next) {
+			if (w == wnd.deco)
+				continue;
+			if (w instanceof ExtInventory) {
+				ExtInventory ext = (ExtInventory) w;
+				return Math.max(0, ext.sz.x - ext.inv.sz.x);
+			}
+		}
+		return 0;
+	}
+
+	private boolean shouldShowInventoryButtons() {
+		return (parent instanceof Window) && ((Window) parent).shouldHaveInventoryButtons();
+	}
+
+	private void refreshInventoryButtons() {
+		boolean visible = shouldShowInventoryButtons();
+		boolean hasInventory = findInventory() != null;
+		boolean hasExtInventory = findExtInventory() != null;
+
+		if (stackbtn != null)
+			stackbtn.visible = visible && hasInventory;
+		if (unstackbtn != null)
+			unstackbtn.visible = visible && hasInventory;
+		if (sortbtn != null)
+			sortbtn.visible = visible && hasInventory;
+		if (extlistbtn != null)
+			extlistbtn.visible = visible && hasExtInventory;
+	}
+
+	public void addExtListBtn() {
+		if (extlistbtn != null)
+			return;
+
+		extlistbtn = add(new IButton(extlistbtni[0], extlistbtni[1], extlistbtni[2])).action(() -> {
+			ExtInventory ext = findExtInventory();
+			if (ext != null) {
+				ext.togglePanel();
+			}
+		});
+		extlistbtn.settip("Extended View");
+		extlistbtn.visible = false;
+		refreshInventoryButtons();
+	}
+
     public void addStackBtn() {
-        stackbtn = add(new IButton(stackbtni[0], stackbtni[1], stackbtni[2])).action(() -> {
+		if (stackbtn != null)
+			return;
+
+		stackbtn = add(new IButton(stackbtni[0], stackbtni[1], stackbtni[2])).action(() -> {
+			Inventory inv = findInventory();
+			if (inv != null) {
+				new Thread(new StackAllItems(this.ui.gui, inv)).start();
+			}
+		});
+		stackbtn.settip("Stack All");
+		stackbtn.visible = false;
+		refreshInventoryButtons();
+	}
+
+    public void addSortBtn() {
+		if (sortbtn != null)
+			return;
+
+        sortbtn = add(new IButton(sortbtni[0], sortbtni[1], sortbtni[2])).action(() -> {
             for (Widget wdg = this; wdg != null; wdg = wdg.next) {
-                if (wdg instanceof Inventory) {
-                    new Thread(new StackAllItems(this.ui.gui, (Inventory) wdg)).start();
+                Inventory inv = Inventory.fromWidget(wdg);
+                if (inv != null) {
+                    InventorySorter.sort(inv);
+                    break;
                 }
             }
         });
-        stackbtn.settip("Stack All");
-        stackbtn.visible = false;
+        sortbtn.settip("Sort All");
+        sortbtn.visible = false;
+        refreshInventoryButtons();
     }
 
     public void addUnstackBtn() {
-        unstackbtn = add(new IButton(unstackbtni[0], unstackbtni[1], unstackbtni[2])).action(() -> {
-            for (Widget wdg = this; wdg != null; wdg = wdg.next) {
-                if (wdg instanceof Inventory) {
-                    new Thread(new UnstackAllItems(this.ui.gui, (Inventory) wdg)).start();
-                }
-            }
-        });
-        unstackbtn.settip("Unstack All");
-        unstackbtn.visible = false;
-    }
+		if (unstackbtn != null)
+			return;
+
+		unstackbtn = add(new IButton(unstackbtni[0], unstackbtni[1], unstackbtni[2])).action(() -> {
+			Inventory inv = findInventory();
+			if (inv != null) {
+				new Thread(new UnstackAllItems(this.ui.gui, inv)).start();
+			}
+		});
+		unstackbtn.settip("Unstack All");
+		unstackbtn.visible = false;
+		refreshInventoryButtons();
+	}
 
     }
 
@@ -550,8 +671,13 @@ public class Window extends Widget {
 	return(super.keydown(ev));
     }
 
+    private Runnable reqclose = () -> wdgmsg("close");
+    public Window reqclose(Runnable reqclose) {
+	this.reqclose = reqclose;
+	return(this);
+    }
     public void reqclose() {
-	wdgmsg("close");
+	reqclose.run();
     }
 
     public static interface Animation {
@@ -734,13 +860,24 @@ public class Window extends Widget {
 	return(FadeAnim.trans);
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws InterruptedException {
 	Window wnd = new Window(new Coord(300, 200), "Inventory", true);
-	new haven.rs.DrawBuffer(haven.rs.Context.getdefault().env(), new Coord(512, 512))
+	boolean[] done = {false};
+	new haven.rs.DrawBuffer(haven.iosys.tk.Acephal.instance().env(), new Coord(512, 512))
 	    .draw(g -> {
 		    wnd.draw(g);
-		    g.getimage(img -> Debug.dumpimage(img, args[0]));
+		    g.getimage(img -> {
+			Debug.dumpimage(img, args[0]);
+			synchronized(done) {
+			    done[0] = true;
+			    done.notifyAll();
+			}
+		    });
 	    });
+	synchronized(done) {
+	    while(!done[0])
+		done.wait();
+	}
     }
 
     public static final Coord guiTopLeftCornerDiff = UI.scale(15, 8); // ND: You'd think gui.c starts in the top left corner of the screen. You'd be wrong. I don't even know how.
@@ -791,13 +928,59 @@ public class Window extends Widget {
         return(child);
     }
 
+	private boolean shouldAttachLocalExtInventory(Inventory inv) {
+		if (inv == null || getchild(ExtInventory.class) != null || cap == null)
+			return false;
+		if (Inventory.PLAYER_INVENTORY_NAMES.contains(cap))
+			return false;
+		return shouldHaveInventoryButtons();
+	}
+
+	private boolean attachLocalExtInventory(Inventory inv) {
+		if (!shouldAttachLocalExtInventory(inv))
+			return false;
+
+		Coord invc = new Coord(inv.c);
+		inv.unlink();
+		childseq++;
+
+		add(new ExtInventory(inv, ExtInventory.TransferMode.LOCAL), invc);
+		pack();
+		return true;
+	}
+
     private <T extends Widget> void enhanceWidgets(T child) {
         try {
-            if (child instanceof Inventory) {
+            if (child instanceof Inventory && attachLocalExtInventory((Inventory) child))
+                return;
+
+            if (child instanceof Inventory || child instanceof ExtInventory) {
                 if (deco instanceof DefaultDeco) {
-                    ((DefaultDeco)deco).addStackBtn();
-                    ((DefaultDeco)deco).addUnstackBtn();
-                }
+					try {
+						((DefaultDeco) deco).addStackBtn();
+					} catch (Exception e) {
+						e.printStackTrace();
+					}
+					try {
+						((DefaultDeco) deco).addUnstackBtn();
+					} catch (Exception e) {
+						e.printStackTrace();
+					}
+                    try {
+                        ((DefaultDeco) deco).addSortBtn();
+                    } catch (Exception e) {
+                        e.printStackTrace();
+                    }
+					if (child instanceof ExtInventory) {
+						try {
+							((DefaultDeco) deco).addExtListBtn();
+						} catch (Exception e) {
+							e.printStackTrace();
+						}
+					}
+					((DefaultDeco) deco).refreshInventoryButtons();
+
+				}
             }
         } catch (Exception e) {
             e.printStackTrace();
