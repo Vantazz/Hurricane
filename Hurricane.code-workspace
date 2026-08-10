@@ -1,0 +1,25 @@
+{
+	"folders": [
+		{
+			"path": "."
+		}
+	],
+	"settings": {
+		"java.project.sourcePaths": [
+			"src"
+		],
+		"java.project.outputPath": "build/classes",
+		"java.project.referencedLibraries": [
+			"lib/ext/jogl/jogl-all.jar",
+			"lib/ext/jogl/gluegen-rt.jar",
+			"lib/ext/lwjgl/lwjgl-fat.jar",
+			"lib/ext/lwjgl/lwjgl-awt.jar",
+			"lib/ext/lwjgl/lwjgl-opengl-fat.jar",
+			"lib/ext/steamworks/steamworks4j.jar",
+			"lib/jglob.jar",
+			"lib/rxjava-1.1.5.jar",
+			"lib/sqlite-jdbc-3.42.0.0.jar"
+		],
+		"java.compile.nullAnalysis.mode": "disabled"
+	}
+}

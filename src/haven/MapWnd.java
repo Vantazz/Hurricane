@@ -438,6 +438,13 @@ public class MapWnd extends Window implements Console.Directory {
 	}
 
 	public boolean clickloc(Location loc, int button, boolean press) {
+	    if(haven.automated.MinesweeperBot.awaitingGoalPick && button == 1 && !press && sessloc != null && loc.seg == sessloc.seg) {
+		haven.automated.MinesweeperBot.awaitingGoalPick = false;
+		if(ui.gui.minesweeperBot != null) {
+		    ui.gui.minesweeperBot.receiveGoalTile(loc.tc.sub(sessloc.tc));
+		}
+		return(true);
+	    }
 	    if(!press && (sessloc != null) && (loc.seg == sessloc.seg)) {
 		mvclick(mv, null, loc, null, button);
 		return(true);

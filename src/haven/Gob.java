@@ -108,6 +108,7 @@ public class Gob implements RenderTree.Node, Sprite.Owner, Skeleton.ModOwner, Eq
 	public static Set<Long> permanentHighlightList = new HashSet<>();
 	private GobDamageInfo damage;
 	public Boolean imDrinking = false;
+	public Boolean imClimbing = false;
 	public Boolean imInCoracle = false;
 	public Boolean imOnSkis = false;
 	public Boolean imOnHorseback = false;
@@ -1355,6 +1356,9 @@ public class Gob implements RenderTree.Node, Sprite.Owner, Skeleton.ModOwner, Eq
 				playerPoseUpdatedCounter = playerPoseUpdatedCounter + 1;
 			}
 			imDrinking = (poses.contains("drinkan"));
+			// Cliff climbing (any climb pose variant): bots must not treat the
+			// long stationary climb animation as being stuck.
+			imClimbing = poses.stream().anyMatch(s -> s.contains("climb"));
 			imInCoracle = (poses.contains("coracleidle") || poses.contains("coraclerowan"));
 			imOnSkis = (poses.contains("skian-idle") || poses.contains("skian-walk") || poses.contains("skian-run"));
 			imOnHorseback = (poses.contains("riding-idle"));

@@ -3319,6 +3319,7 @@ public class OptWnd extends Window {
 	public static TextEntry autoDrinkingThresholdTextEntry;
 	public static CheckBox enableQueuedMovementCheckBox;
     public static CheckBox walkWithPathFinderCheckBox;
+    public static CheckBox smartWalkCheckBox;
     public static CheckBox drawPathfinderRouteCheckBox;
 
 	public class GameplayAutomationSettingsPanel extends Panel {
@@ -3556,6 +3557,18 @@ public class OptWnd extends Window {
                 }
             }, prev.pos("bl").adds(0, 12));
             walkWithPathFinderCheckBox.tooltip = walkWithPathfinderTooltip;
+
+            prev = add(smartWalkCheckBox = new CheckBox("Smart Walk (left click walks anywhere, any distance)"){
+                {a = haven.automated.SmartWalk.enabled();}
+                public void set(boolean val) {
+                    haven.automated.SmartWalk.setEnabled(val);
+                    a = val;
+                    if (ui != null && ui.gui != null) {
+                        ui.gui.optionInfoMsg("Smart Walk is now " + (val ? "ENABLED" : "DISABLED") + ".", (val ? msgGreen : msgRed), Audio.resclip(val ? Toggle.sfxon : Toggle.sfxoff));
+                    }
+                }
+            }, prev.pos("bl").adds(0, 12));
+            smartWalkCheckBox.tooltip = smartWalkTooltip;
             prev = add(drawPathfinderRouteCheckBox = new CheckBox("Draw Pathfinder Route on the ground"){
                 {a = Utils.getprefb("drawPathfinderRoute", false);}
                 public void changed(boolean val) {
@@ -5475,6 +5488,14 @@ public class OptWnd extends Window {
 			"\n$col[218,163,0]{Action Button:} $col[185,185,185]{This setting can also be turned on/off using an action button from the menu grid (Custom Client Extras → Toggles).}", UI.scale(320));
 	private static final Object enableQueuedMovementTooltip = RichText.render("$col[218,163,0]{Action Button:} $col[185,185,185]{This setting can also be turned on/off using an action button from the menu grid (Custom Client Extras → Toggles).}", UI.scale(300));
     private static final Object walkWithPathfinderTooltip = RichText.render("You can use this to walk and avoid possible obstacles, for example, in your base. It's not perfect, and doesn't work with cliffs though." +
+            "\n" +
+            "\n$col[218,163,0]{Action Button:} $col[185,185,185]{This setting can also be turned on/off using an action button from the menu grid (Custom Client Extras → Toggles).}", UI.scale(300));
+
+    private static final Object smartWalkTooltip = RichText.render("Left click anywhere on the ground $col[218,163,0]{or on the minimap} and the client walks you the whole way there, chaining pathfinder hops as new map streams in. Unlike the normal pathfinder, the destination can be far outside render distance." +
+            "\n" +
+            "\nRoutes are planned $col[218,163,0]{around dangerous animals} and keep their distance. If the way is completely blocked it simply stops and tells you — it will never kite you, run you through a cave, or hearth you home." +
+            "\n" +
+            "\nOnly one destination exists at a time: clicking somewhere else immediately retargets. Nothing is drawn on the ground." +
             "\n" +
             "\n$col[218,163,0]{Action Button:} $col[185,185,185]{This setting can also be turned on/off using an action button from the menu grid (Custom Client Extras → Toggles).}", UI.scale(300));
 

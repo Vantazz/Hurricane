@@ -38,6 +38,7 @@ import java.awt.event.MouseEvent;
 import java.awt.event.InputEvent;
 import java.io.Serializable;
 
+import haven.automated.SortTableFood;
 import haven.render.Environment;
 import haven.render.Render;
 
@@ -1133,7 +1134,11 @@ public class UI {
 	public static void initTableUi(Window pwdg, Inventory inv) {
 		TableInfo tableInfo = new TableInfo(inv.sz.x, UI.scale(20));
 		pwdg.add(tableInfo, new Coord(UI.scale(0), inv.sz.y + UI.scale(194)));
-
+		Button fepSortBtn = new Button(UI.scale(80), "Sort FEP");
+		fepSortBtn.action(() -> new Thread(new SortTableFood(pwdg.ui.gui)).start());
+		fepSortBtn.settip("Sort table foods by effective FEP (smallest first = variety bonus)");
+		pwdg.add(fepSortBtn, new Coord(inv.sz.x - UI.scale(85), inv.sz.y + UI.scale(194)));
+		pwdg.wireSortForInventory(inv);
 		pwdg.pack();
 	}
 

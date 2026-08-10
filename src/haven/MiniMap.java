@@ -120,6 +120,7 @@ public class MiniMap extends Widget {
     }
 
     public void destroy() {
+	abortareasel();
 	cleanupMineSupportCallback();
 	super.destroy();
     }
@@ -1153,9 +1154,88 @@ public class MiniMap extends Widget {
         updateMineSupportOverlays();
     }
 
+    // ── Bot areas ────────────────────────────────────────────────────────────
+    // Marked objectives are placed through MapFile, not through loaded grids,
+    // so they stay drawn wherever you scroll — the minimap shows the explored
+    // world, and an objective that vanished when its grid unloaded would be
+    // useless for planning.
+
+    /** Rect for an area in segment tile coords, or null if off-segment. */
+    private Coord[] botareabox(Coord segUl, Coord size, int marginTiles) {
+	Coord hsz = sz.div(2);
+	Coord ul = segUl.sub(marginTiles, marginTiles);
+	Coord br = segUl.add(size).add(marginTiles, marginTiles);
+	Coord sul = ul.sub(dloc.tc).div(scalef()).add(hsz);
+	Coord sbr = br.sub(dloc.tc).div(scalef()).add(hsz);
+	// Zoomed far out an area collapses below a pixel; keep it findable.
+	if(sbr.x - sul.x < 3) sbr = sbr.add(3 - (sbr.x - sul.x), 0);
+	if(sbr.y - sul.y < 3) sbr = sbr.add(0, 3 - (sbr.y - sul.y));
+	if((sbr.x < 0) || (sbr.y < 0) || (sul.x > sz.x) || (sul.y > sz.y))
+	    return(null);
+	return(new Coord[] {sul, sbr});
+    }
+
+    public void drawbotareas(GOut g) {
+	if((ui == null) || (ui.gui == null) || (dloc == null))
+	    return;
+	haven.automated.areas.BotAreaManager mgr = ui.gui.botAreaManager;
+	if((mgr == null) || !mgr.overlaysVisible)
+	    return;
+	for(haven.automated.areas.MarkedArea a : mgr.getAreas()) {
+	    haven.automated.areas.BotAreaManager.MapPos p = mgr.mapPos(a);
+	    if((p == null) || (p.seg != dloc.seg.id))
+		continue;
+	    Color col = a.type.color;
+	    // DANGER carries a keep-out ring the walker actually respects; showing
+	    // it here is the whole reason to look at the map before sending a bot.
+	    if(a.type == haven.automated.areas.MarkedArea.Type.DANGER) {
+		Coord[] buf = botareabox(p.tc, a.size, haven.automated.areas.MarkedArea.DANGER_BUFFER_TILES);
+		if(buf != null) {
+		    g.chcolor(col.getRed(), col.getGreen(), col.getBlue(), 40);
+		    g.frect2(buf[0], buf[1]);
+		    g.chcolor(col.getRed(), col.getGreen(), col.getBlue(), 90);
+		    g.rect2(buf[0], buf[1]);
+		}
+	    }
+	    Coord[] box = botareabox(p.tc, a.size, 0);
+	    if(box == null)
+		continue;
+	    g.chcolor(col.getRed(), col.getGreen(), col.getBlue(), 80);
+	    g.frect2(box[0], box[1]);
+	    g.chcolor(col.getRed(), col.getGreen(), col.getBlue(), 255);
+	    g.rect2(box[0], box[1]);
+	    g.chcolor();
+	    if(!compact && ((box[1].x - box[0].x) >= 6))
+		g.atext(a.tag(), box[0].add((box[1].x - box[0].x) / 2, -2), 0.5, 1);
+	}
+	drawareasel(g);
+    }
+
+    /** The rubber-band rectangle while marking an area on the map. */
+    private void drawareasel(GOut g) {
+	if((aselStart == null) || (aselCur == null))
+	    return;
+	haven.automated.areas.BotAreaManager mgr = ui.gui.botAreaManager;
+	haven.automated.areas.MarkedArea.Type type = (mgr == null) ? null : mgr.armedType();
+	Color col = (type == null) ? Color.WHITE : type.color;
+	Coord ul = aselStart.tc.min(aselCur.tc);
+	Coord br = aselStart.tc.max(aselCur.tc).add(1, 1);
+	Coord[] box = botareabox(ul, br.sub(ul), 0);
+	if(box == null)
+	    return;
+	g.chcolor(col.getRed(), col.getGreen(), col.getBlue(), 90);
+	g.frect2(box[0], box[1]);
+	g.chcolor(col.getRed(), col.getGreen(), col.getBlue(), 255);
+	g.rect2(box[0], box[1]);
+	g.chcolor();
+	Coord d = br.sub(ul);
+	g.atext(d.x + "x" + d.y, box[0].add((box[1].x - box[0].x) / 2, -2), 0.5, 1);
+    }
+
     public void drawparts(GOut g){
 	drawmap(g);
 	drawmarkers(g);
+	drawbotareas(g);
 	drawmovequeue(g);
 	if(showMapViewRange) {drawview(g);}
 	if(showMapGridLines && dlvl <= 6) {drawgridlines(g);}
@@ -1332,7 +1412,34 @@ public class MiniMap extends Widget {
     private Location dsloc;
     private DisplayIcon dsicon;
     private DisplayMarker dsmark;
+    /** Rubber-band state while marking a bot area on the map. */
+    private Location aselStart, aselCur;
+    private UI.Grab aselGrab;
+
+    private boolean areaselarmed() {
+	return((ui != null) && (ui.gui != null) && (ui.gui.botAreaManager != null)
+	       && ui.gui.botAreaManager.selectionArmed());
+    }
+
+    private void abortareasel() {
+	if(aselGrab != null) {
+	    aselGrab.remove();
+	    aselGrab = null;
+	}
+	aselStart = aselCur = null;
+    }
+
     public boolean mousedown(MouseDownEvent ev) {
+	// Armed area marking takes the drag before panning does; otherwise the
+	// gesture would just scroll the map out from under the selection.
+	if((ev.b == 1) && areaselarmed()) {
+	    Location loc = xlate(ev.c);
+	    if(loc != null) {
+		aselStart = aselCur = loc;
+		aselGrab = ui.grabmouse(this);
+		return(true);
+	    }
+	}
 	dsloc = xlate(ev.c);
 	if(dsloc != null) {
 		if (ui.modmeta && ev.b == 1){
@@ -1367,6 +1474,13 @@ public class MiniMap extends Widget {
     }
 
     public void mousemove(MouseMoveEvent ev) {
+	if(aselGrab != null) {
+	    Location loc = xlate(ev.c);
+	    if((loc != null) && (aselStart != null) && (loc.seg == aselStart.seg))
+		aselCur = loc;
+	    super.mousemove(ev);
+	    return;
+	}
 	if(drag != null) {
 	    if(dragging) {
 		setloc = null;
@@ -1380,6 +1494,18 @@ public class MiniMap extends Widget {
     }
 
     public boolean mouseup(MouseUpEvent ev) {
+	if((aselGrab != null) && (ev.b == 1)) {
+	    Location a = aselStart, b = aselCur;
+	    abortareasel();
+	    if((a != null) && (b != null) && (a.seg == b.seg)) {
+		Coord ul = a.tc.min(b.tc);
+		Coord br = a.tc.max(b.tc).add(1, 1);   // inclusive of the end tile
+		haven.automated.areas.BotAreaManager mgr = ui.gui.botAreaManager;
+		if(mgr != null)
+		    mgr.completeOnMap(a.seg.id, ul, br.sub(ul));
+	    }
+	    return(true);
+	}
 	if((drag != null) && (ev.b == 1)) {
 	    drag.remove();
 	    drag = null;
@@ -1498,6 +1624,15 @@ public class MiniMap extends Widget {
                     ui.gui.map.pfthread.interrupt();
                 }
             }
+		// Smart Walk: plain left click on empty map = long-distance destination.
+		// Same segment as the session location, so the world coord is valid.
+		if (haven.automated.SmartWalk.enabled() && button == 1
+		    && !ui.modctrl && !ui.modshift && !ui.modmeta && !ui.modsuper
+		    && ui.gui != null && ui.gui.vhand == null) {
+			haven.automated.SmartWalk.go(ui.gui,
+				loc.tc.sub(sessloc.tc).mul(tilesz).add(tilesz.div(2)));
+			return;
+		}
 		mv.wdgmsg("click", mc, loc.tc.sub(sessloc.tc).mul(tilesz).add(tilesz.div(2)).floor(posres),	button, ui.modflags());
 		} else {
             if(mv.checkpointManager != null && mv.checkpointManagerThread != null && button == 3){

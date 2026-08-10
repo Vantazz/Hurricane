@@ -30,7 +30,7 @@ public class Cavein extends Sprite implements Sprite.CDel, PView.Render2D {
 	public Gob gobowner = null;
 
 	final Tex numberTex;
-	Integer number;
+	public Integer number;
 	Map colorMap = new LinkedHashMap<Integer, Color>(){{
 		put(1, new Color(0, 102, 255));
 		put(2, new Color(2, 194, 0));

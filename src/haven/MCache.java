@@ -915,6 +915,12 @@ public class MCache implements MapSource {
 	this.sess = sess;
     }
 
+    public java.util.List<Grid> loadedGrids() {
+	synchronized(grids) {
+	    return(new ArrayList<>(grids.values()));
+	}
+    }
+
     public void ctick(double dt) {
 	Collection<Grid> copy;
 	synchronized(grids) {

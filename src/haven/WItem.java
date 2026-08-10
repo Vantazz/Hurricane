@@ -54,8 +54,11 @@ public class WItem extends Widget implements DTarget {
 	private String cachedTipValue = null;
 	private Tex cachedStudyTex = null;
 	private boolean holdingShift = false;
-	private boolean searchItemColorShiftUp = true;
-	private int searchItemColorValue = 0;
+	private String cachedNameLower = null;
+	private String lastSearchKeyword = null;
+	private boolean lastMatchResult = false;
+	private static String cachedSearchLower = "";
+	private static String lastRawSearch = null;
 	public static final Text.Foundry quantityFoundry = new Text.Foundry(Text.dfont, 10);
 	private static final Color quantityColor = new Color(255, 255, 255, 255);
 	public static final Coord TEXT_PADD_BOT = new Coord(1, 2);
@@ -199,28 +202,30 @@ public class WItem extends Widget implements DTarget {
 	    g.defstate();
 	    if(rstate.get() != null)
 		g.usestate(rstate.get());
-		String itemName = item.getname().toLowerCase();
-		String searchKeyword = InventorySearchWindow.inventorySearchString.toLowerCase();
-		if (searchKeyword.length() > 1) {
-			if (Fuzzy.fuzzyContains(itemName, searchKeyword)) {
-				int fps = UILoop.fps > 0 ? UILoop.fps : 1;
-				int colorShiftSpeed = 800/fps;
-				if (searchItemColorShiftUp) {
-					if (searchItemColorValue + colorShiftSpeed <= 255) {
-						searchItemColorValue += colorShiftSpeed;
-					} else {
-						searchItemColorShiftUp = false;
-						searchItemColorValue = 255;
-					}
-				} else {
-					if (searchItemColorValue - colorShiftSpeed >= 0){
-						searchItemColorValue -= colorShiftSpeed;
-					} else {
-						searchItemColorShiftUp = true;
-						searchItemColorValue = 0;
-					}
-				}
-				g.usestate(new ColorMask(new Color(searchItemColorValue, searchItemColorValue, searchItemColorValue, searchItemColorValue)));
+		String rawSearch = InventorySearchWindow.inventorySearchString;
+		if (rawSearch.length() > 1) {
+			if (!rawSearch.equals(lastRawSearch)) {
+				lastRawSearch = rawSearch;
+				cachedSearchLower = rawSearch.toLowerCase();
+			}
+			String searchKeyword = cachedSearchLower;
+			if (cachedNameLower == null) {
+				String n = item.getname().toLowerCase();
+				cachedNameLower = n.endsWith(ItemGenerics.STACK_SUFFIX)
+					? n.substring(0, n.length() - ItemGenerics.STACK_SUFFIX.length())
+					: n;
+			}
+			boolean matches;
+			if (searchKeyword.equals(lastSearchKeyword)) {
+				matches = lastMatchResult;
+			} else {
+				matches = Fuzzy.fuzzyContains(cachedNameLower, searchKeyword) || ItemGenerics.matchesGeneric(cachedNameLower, searchKeyword);
+				lastSearchKeyword = searchKeyword;
+				lastMatchResult = matches;
+			}
+			if (matches) {
+				int v = (int)(127 + 127 * Math.sin(System.currentTimeMillis() * Math.PI / 315.0));
+				g.usestate(new ColorMask(new Color(v, v, v, v)));
 			}
 		} else {
 			if(olcol.get() != null){

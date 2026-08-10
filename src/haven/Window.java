@@ -27,6 +27,7 @@
 package haven;
 
 import haven.automated.InventorySorter;
+import haven.automated.SortInventory;
 import haven.automated.StackAllItems;
 import haven.automated.UnstackAllItems;
 import haven.automated.mapper.MappingClient;
@@ -505,6 +506,18 @@ public class Window extends Widget {
 		refreshInventoryButtons();
 	}
 
+    public void addSortBtn(Inventory inv) {
+        sortbtn = add(new IButton(stackbtni[0], stackbtni[1], stackbtni[2])).action(() -> {
+            GameUI gui = this.ui.gui;
+            if (gui.vhand != null)
+                SortInventory.makeRoom(gui, inv);
+            else
+                new Thread(new SortInventory(gui, inv)).start();
+        });
+        sortbtn.settip("Sort A-Z / Make room when holding item");
+        sortbtn.visible = false;
+    }
+
     }
 
     public void cdraw(GOut g) {
@@ -956,34 +969,59 @@ public class Window extends Widget {
 
             if (child instanceof Inventory || child instanceof ExtInventory) {
                 if (deco instanceof DefaultDeco) {
+					DefaultDeco dd = (DefaultDeco) deco;
 					try {
-						((DefaultDeco) deco).addStackBtn();
+						dd.addStackBtn();
 					} catch (Exception e) {
 						e.printStackTrace();
 					}
 					try {
-						((DefaultDeco) deco).addUnstackBtn();
+						dd.addUnstackBtn();
 					} catch (Exception e) {
 						e.printStackTrace();
 					}
                     try {
-                        ((DefaultDeco) deco).addSortBtn();
+                        Inventory inv = Inventory.fromWidget(child);
+                        if (inv != null)
+                            dd.addSortBtn(inv);
                     } catch (Exception e) {
                         e.printStackTrace();
                     }
 					if (child instanceof ExtInventory) {
 						try {
-							((DefaultDeco) deco).addExtListBtn();
+							dd.addExtListBtn();
 						} catch (Exception e) {
 							e.printStackTrace();
 						}
 					}
-					((DefaultDeco) deco).refreshInventoryButtons();
-
+					dd.refreshInventoryButtons();
+                    // iresize positions buttons based on window width; call it now
+                    // since pack() won't fire if the window size hasn't changed.
+                    dd.iresize(csz());
 				}
             }
         } catch (Exception e) {
             e.printStackTrace();
         }
+    }
+
+    /** Explicitly wire (or re-wire) the sort button for a specific inventory.
+     *  Call this after the window has been added to the UI so the button is
+     *  guaranteed to be visible and connected to the right action. */
+    public void wireSortForInventory(Inventory inv) {
+        if (!(deco instanceof DefaultDeco)) return;
+        DefaultDeco dd = (DefaultDeco) deco;
+        if (dd.sortbtn == null)
+            dd.addSortBtn(inv);
+        else
+            dd.sortbtn.action(() -> {
+                GameUI gui = ui.gui;
+                if (gui.vhand != null)
+                    SortInventory.makeRoom(gui, inv);
+                else
+                    new Thread(new SortInventory(gui, inv)).start();
+            });
+        dd.sortbtn.visible = true;
+        dd.iresize(csz());
     }
 }

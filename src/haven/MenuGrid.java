@@ -772,6 +772,8 @@ public class MenuGrid extends Widget implements KeyBinding.Bindable {
 		makeLocal("customclient/menugrid/Toggles/QueuedMovementWindow");
 		makeLocal("customclient/menugrid/Toggles/AutoDrop");
 		makeLocal("customclient/menugrid/Toggles/FlowerMenuAutoSelect");
+		makeLocal("customclient/menugrid/Toggles/SearchSettings");
+		makeLocal("customclient/menugrid/Toggles/SmartWalk");
 
 		// Category: Bots
 		makeLocal("customclient/menugrid/Bots/OceanScoutBot");
@@ -781,6 +783,10 @@ public class MenuGrid extends Widget implements KeyBinding.Bindable {
 		makeLocal("customclient/menugrid/Bots/CleanupBot");
 		makeLocal("customclient/menugrid/Bots/GrubGrubBot");
 		makeLocal("customclient/menugrid/Bots/RoastingSpitBot");
+		makeLocal("customclient/menugrid/Bots/MurkwoodSplitterBot");
+		makeLocal("customclient/menugrid/Bots/SquirrelCacheLooterBot");
+		makeLocal("customclient/menugrid/Bots/MinesweeperBot");
+		makeLocal("customclient/menugrid/Bots/TreeChopperBot");
 
 		// Category: Other Scripts & Tools
 		makeLocal("customclient/menugrid/OtherScriptsAndTools/Add9CoalScript");
@@ -803,6 +809,8 @@ public class MenuGrid extends Widget implements KeyBinding.Bindable {
 		makeLocal("customclient/menugrid/OtherScriptsAndTools/QuestHelper");
 		makeLocal("customclient/menugrid/OtherScriptsAndTools/Add4BranchesScript");
 		makeLocal("customclient/menugrid/OtherScriptsAndTools/Add5WoodBlocksScript");
+		makeLocal("customclient/menugrid/OtherScriptsAndTools/SortContainers");
+		makeLocal("customclient/menugrid/OtherScriptsAndTools/BotAreas");
 
 		// Category: Quick Switch From Belt
 		makeLocal("customclient/menugrid/QuickSwitchFromBelt/Equip_B12");
@@ -879,9 +887,15 @@ public class MenuGrid extends Widget implements KeyBinding.Bindable {
 				FlowerMenuAutoSelectManagerWindow.flowerMenuAutoSelectCheckBox.set(!FlowerMenuAutoSelectManagerWindow.flowerMenuAutoSelectCheckBox.a);
 			} else if (ad[2].equals("PathfinderWalking")) {
                 OptWnd.walkWithPathFinderCheckBox.set(!OptWnd.walkWithPathFinderCheckBox.a);
+			} else if (ad[2].equals("SmartWalk")) {
+                OptWnd.smartWalkCheckBox.set(!OptWnd.smartWalkCheckBox.a);
+			} else if (ad[2].equals("SearchSettings")) {
+				gui.toggleoptsearch();
 			}
 		} else if (ad[1].equals("Bots")) { // Category: Toggles
-			if (ad[2].equals("OceanScoutBot")) {
+			if (ad[2].equals("TreeChopperBot")) {
+				gui.toggleTreeChopperWindow();
+			} else if (ad[2].equals("OceanScoutBot")) {
 				if (gui.OceanScoutBot == null && gui.oceanScoutBotThread == null) {
 					gui.OceanScoutBot = new OceanScoutBot(gui);
 					gui.add(gui.OceanScoutBot, Utils.getprefc("wndc-oceanScoutBotWindow", new Coord(gui.sz.x / 2 - gui.OceanScoutBot.sz.x / 2, gui.sz.y / 2 - gui.OceanScoutBot.sz.y / 2 - 200)));
@@ -909,6 +923,44 @@ public class MenuGrid extends Widget implements KeyBinding.Bindable {
 						gui.tarKilnCleanerBot = null;
 						gui.tarKilnCleanerThread = null;
 					}
+				}
+			} else if (ad[2].equals("MurkwoodSplitterBot")) {
+				if (gui.murkwoodSplitterBot == null && gui.murkwoodSplitterThread == null) {
+					gui.murkwoodSplitterBot = new MurkwoodSplitterBot(gui);
+					gui.add(gui.murkwoodSplitterBot, Utils.getprefc("wndc-murkwoodSplitterBotWindow", new Coord(gui.sz.x/2 - gui.murkwoodSplitterBot.sz.x/2, gui.sz.y/2 - gui.murkwoodSplitterBot.sz.y/2 - 200)));
+					gui.murkwoodSplitterThread = new Thread(gui.murkwoodSplitterBot, "MurkwoodSplitterBot");
+					gui.murkwoodSplitterThread.start();
+				} else {
+					if (gui.murkwoodSplitterBot != null) {
+						gui.murkwoodSplitterBot.reqdestroy();
+						gui.murkwoodSplitterBot = null;
+						gui.murkwoodSplitterThread = null;
+					}
+				}
+			} else if (ad[2].equals("SquirrelCacheLooterBot")) {
+				if (gui.squirrelCacheLooterBot == null && gui.squirrelCacheLooterThread == null) {
+					gui.squirrelCacheLooterBot = new SquirrelCacheLooterBot(gui);
+					gui.squirrelCacheLooterThread = new Thread(gui.squirrelCacheLooterBot, "SquirrelCacheLooterBot");
+					gui.squirrelCacheLooterThread.start();
+				} else {
+					if (gui.squirrelCacheLooterThread != null)
+						gui.squirrelCacheLooterThread.interrupt();
+					gui.squirrelCacheLooterBot = null;
+					gui.squirrelCacheLooterThread = null;
+				}
+			} else if (ad[2].equals("MinesweeperBot")) {
+				if (gui.minesweeperBot == null && gui.minesweeperBotThread == null) {
+					gui.minesweeperBot = new haven.automated.MinesweeperBot(gui);
+					gui.add(gui.minesweeperBot, Utils.getprefc("wndc-minesweeperBotWindow", new Coord(gui.sz.x / 2 - gui.minesweeperBot.sz.x / 2, gui.sz.y / 2 - gui.minesweeperBot.sz.y / 2 - 200)));
+					gui.minesweeperBotThread = new Thread(gui.minesweeperBot, "MinesweeperBot");
+					gui.minesweeperBotThread.start();
+				} else {
+					if (gui.minesweeperBot != null) {
+						gui.minesweeperBot.stop();
+						gui.minesweeperBot.reqdestroy();
+					}
+					gui.minesweeperBot = null;
+					gui.minesweeperBotThread = null;
 				}
 			} else if (ad[2].equals("FishingBot")) {
 				if (gui.fishingBot == null && gui.fishingThread == null) {
@@ -1137,6 +1189,10 @@ public class MenuGrid extends Widget implements KeyBinding.Bindable {
 				gui.runActionThread(new Thread(new AddBranchesToFurnace(gui, 4), "Add4Branches"));
 			} else if (ad[2].equals("Add5WoodBlocksScript")) {
 				gui.runActionThread(new Thread(new AddWoodBlocksToSmokeShed(gui, 5), "Add5WoodBlocks"));
+			} else if (ad[2].equals("SortContainers")) {
+				SortInventory.sortAllContainers(gui);
+			} else if (ad[2].equals("BotAreas")) {
+				gui.toggleBotAreasWindow();
 			}
 		} else if (ad[1].equals("QuickSwitchFromBelt")) {
 			new Thread(new EquipFromBelt(gui, ad[2]), "EquipFromBelt").start();

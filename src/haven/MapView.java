@@ -1909,6 +1909,35 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
 	g.chcolor();
     }
 
+    private static final java.awt.Color BOT_GREEN  = new java.awt.Color(0,   220,  0,  200); // SAFE_WALL
+    private static final java.awt.Color BOT_ORANGE = new java.awt.Color(220, 140,  0,  200); // CONSTRAINED
+    private static final java.awt.Color BOT_RED    = new java.awt.Color(220,   0,  0,  200); // MINE_WALL
+
+    private void minesweeperBotDraw(GOut g) {
+	haven.automated.MinesweeperBot bot = ui.gui.minesweeperBot;
+	if (bot == null || !bot.active) return;
+	// Everything comes from one ConcurrentHashMap — no race between separate data structures.
+	for (Map.Entry<Coord, Integer> e : bot.tileStates.entrySet()) {
+	    int state = e.getValue();
+	    if      (state == haven.automated.MinesweeperBot.SAFE_WALL)   drawBotTile(g, e.getKey(), BOT_GREEN);
+	    else if (state == haven.automated.MinesweeperBot.CONSTRAINED) drawBotTile(g, e.getKey(), BOT_ORANGE);
+	    else if (state == haven.automated.MinesweeperBot.MINE_WALL)   drawBotTile(g, e.getKey(), BOT_RED);
+	}
+	g.chcolor();
+    }
+
+    private void drawBotTile(GOut g, Coord tc, java.awt.Color color) {
+	try {
+	    // Use Coord2d overload so screenxf uses the camera's z — same as other 2D overlays
+	    Coord3f sc3f = screenxf(new Coord2d(tc.x * 11.0 + 5.5, tc.y * 11.0 + 5.5));
+	    if (sc3f == null) return;
+	    Coord sc = sc3f.round2();
+	    if (sc.x < -15 || sc.x > sz.x + 15 || sc.y < -15 || sc.y > sz.y + 15) return;
+	    g.chcolor(color);
+	    g.frect(sc.sub(5, 5), new Coord(10, 10));
+	} catch (Exception ignored) {}
+    }
+
     protected void maindraw(Render out) {
 	drawsmap(out);
 	super.maindraw(out);
@@ -1931,6 +1960,8 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
 	    undelay(delayed2, g);
 	    poldraw(g);
 	    partydraw(g);
+	    minesweeperBotDraw(g);
+	    haven.automated.movement.MoveDebug.draw(g, this);
 	    glob.map.reqarea(cc.floor(tilesz).sub(MCache.cutsz.mul(view + 1)),
 			     cc.floor(tilesz).add(MCache.cutsz.mul(view + 1)));
 	} catch(Loading e) {
@@ -1999,8 +2030,32 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
 	}
 
 
+	drawAreaLabels(g);
+
     }
-    
+
+    /** Draw each marked area's id tag (e.g. "#03") at its centre so the user can
+     *  tell otherwise-identical areas apart in the world. */
+    private void drawAreaLabels(GOut g) {
+        try {
+            if (ui.gui == null || ui.gui.botAreaManager == null) return;
+            for (haven.automated.areas.MarkedArea a : ui.gui.botAreaManager.getAreas()) {
+                Coord2d cw = a.centerWorld();
+                if (cw == null) continue;
+                Coord3f sp = screenxf(cw);
+                if (sp == null) continue;
+                Coord sc = sp.round2();
+                if (sc.x < 0 || sc.y < 0 || sc.x > sz.x || sc.y > sz.y) continue;
+                g.chcolor(Color.BLACK);
+                g.atext(a.tag(), sc.add(1, 1), 0.5, 0.5);
+                Color tc = a.type.color;
+                g.chcolor(tc.getRed(), tc.getGreen(), tc.getBlue(), 255);
+                g.atext(a.tag(), sc, 0.5, 0.5);
+            }
+            g.chcolor();
+        } catch (Exception ignored) {}
+    }
+
     private double initload = -2;
     private boolean initdraw = false;
     private void checkload() {
@@ -2352,6 +2407,33 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
 	protected void nohit(Coord pc) {}
     }
 
+    /**
+     * Is the server waiting for us to put something down?
+     *
+     * Right-clicking a carried object hands the client a {@code Plob} and the
+     * placement is not finished until a "place" goes back. A bot driving that
+     * exchange has to be able to see which half of it it is in; without this it
+     * can only guess, and guessing wrong either drops a log nowhere or leaves
+     * the character frozen holding one.
+     */
+    public boolean placingItem() {
+        return(this.placing != null);
+    }
+
+    /**
+     * Click as the mouse would, at a screen position.
+     *
+     * The difference from sending a "click" message directly is the hit test:
+     * this resolves what is actually under that point, including WHICH PART of
+     * it. Items sitting on a cart are meshes of the cart, not gobs of their own,
+     * so "take that log off the cart" cannot be addressed by gob id at all —
+     * there is no id for it. The renderer knows, and this is how the renderer is
+     * asked.
+     */
+    public void clickAt(Coord sc, int button) {
+        new Click(sc, button).run();
+    }
+
     private class Click extends Hittest {
 	int clickb;
 	
@@ -2361,6 +2443,12 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
 	}
 	
 	protected void hit(Coord pc, Coord2d mc, ClickData inf) {
+		if (haven.automated.MinesweeperBot.awaitingGoalPick && clickb == 1) {
+		    haven.automated.MinesweeperBot.awaitingGoalPick = false;
+		    if (ui.gui.minesweeperBot != null)
+			ui.gui.minesweeperBot.receiveGoalCoord(mc);
+		    return;
+		}
 		int modflags = ui.modflags();
 		if (OptWnd.overrideCursorItemWhenHoldingAltCheckBox.a && ui.gui != null && ui.gui.vhand != null && clickb == 1)
 			modflags = modflags & ~ 4;
@@ -2461,6 +2549,16 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
 		}
 		if(checkpointManager != null && checkpointManagerThread != null && clickb == 1){
 			checkpointManager.pauseIt();
+		}
+		// Smart Walk: a plain left click on bare ground (inf == null) becomes a
+		// long-distance BotWalker destination instead of a single move command.
+		// Gated on no modifiers and an empty cursor so ctrl+shift pathfinding,
+		// meta-click checkpoints and dropping a held item all still work.
+		if (haven.automated.SmartWalk.enabled() && clickb == 1 && inf == null
+		    && !ui.modctrl && !ui.modshift && !ui.modmeta && !ui.modsuper
+		    && ui.gui != null && ui.gui.vhand == null) {
+			haven.automated.SmartWalk.go(ui.gui, mc);
+			return;
 		}
 		if (OptWnd.walkWithPathFinderCheckBox.a && clickb == 1 && ui.modctrl && ui.modshift && !ui.modmeta && !ui.modsuper) {
 			pfLeftClick(mc.floor(), null);
@@ -2856,6 +2954,8 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
 	}
 
 	public boolean mmouseup(Coord mc, int button) {
+	    AreaSelectCallback localcb = null;
+	    Area localsel = null;
 	    synchronized(MapView.this) {
 		if(sc != null) {
 		    Coord ec = getec(mc);
@@ -2864,13 +2964,28 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
 		    glob.map.remove(ol);
 		    mgrab.remove();
 			if (areaSelectCallback != null) {
-				areaSelectCallback.areaselect(ol.a.ul, ol.a.br);
+				// Client-initiated selection (bot area marking): consume it
+				// locally and do NOT send "sel" to the server. Only capture
+				// state under the MapView lock; overlay creation, file I/O and
+				// UI callbacks must run after releasing it or the client can
+				// deadlock/freeze against map rendering.
+				localcb = areaSelectCallback;
+				localsel = ol.a;
+				areaSelectCallback = null;
+				sc = null;
+				release(xl);
+				if(selection == this)
+					selection = null;
+				areaSelect = false;
+			} else {
+			    wdgmsg("sel", sc, ec, modflags);
+			    sc = null;
 			}
-		    wdgmsg("sel", sc, ec, modflags);
-		    sc = null;
 		}
-		return(true);
 	    }
+	    if(localcb != null)
+		localcb.areaselect(localsel.ul, localsel.br);
+	    return(true);
 	}
 
 	public boolean mmousewheel(Coord mc, int amount) {
@@ -3274,8 +3389,34 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
 	public void unregisterAreaSelect() {
 		this.areaSelectCallback = null;
 		areaSelect = false;
-		selection.destroy();
-		selection = null;
+		synchronized(this) {
+			if(selection != null) {
+				selection.destroy();
+				selection = null;
+			}
+		}
+	}
+
+	/**
+	 * Waits for the server to enter selection mode (Selector created via uimsg),
+	 * then simulates a mouse-down + mouse-up on the given tile to fire the sel message.
+	 * Used by MinesweeperBot after activating the mine action.
+	 * @return true if the sel was sent, false if timed out waiting for selection mode.
+	 */
+	public boolean botMineSelectTile(Coord wallTile, long timeoutMs) throws InterruptedException {
+		long deadline = System.currentTimeMillis() + timeoutMs;
+		while (System.currentTimeMillis() < deadline) {
+			synchronized (this) {
+				if (selection != null) {
+					Coord worldCoord = new Coord(wallTile.x * 11 + 5, wallTile.y * 11 + 5);
+					selection.mmousedown(worldCoord, 1);
+					selection.mmouseup(worldCoord, 1);
+					return true;
+				}
+			}
+			Thread.sleep(50);
+		}
+		return false;
 	}
 
 	@Override

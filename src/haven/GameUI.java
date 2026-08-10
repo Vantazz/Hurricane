@@ -67,6 +67,7 @@ public class GameUI extends ConsoleHost implements Console.Directory, UI.Notice.
     private Text lastmsg;
     private double msgtime;
     private Window invwnd, equwnd, /*makewnd,*/ srchwnd, iconwnd;
+    private OptSearch optsrchwnd;
 	public CraftWindow makewnd;
 	public Inventory maininv;
 	public ExtInventory maininvext;
@@ -191,6 +192,12 @@ public class GameUI extends ConsoleHost implements Console.Directory, UI.Notice.
 	public Thread roastingSpitThread;
 	public FishingBot fishingBot;
 	public Thread fishingThread;
+	public MurkwoodSplitterBot murkwoodSplitterBot;
+	public Thread murkwoodSplitterThread;
+	public SquirrelCacheLooterBot squirrelCacheLooterBot;
+	public Thread squirrelCacheLooterThread;
+	public haven.automated.MinesweeperBot minesweeperBot;
+	public Thread minesweeperBotThread;
 
     public static abstract class BeltSlot {
 	public final int idx;
@@ -1207,6 +1214,7 @@ public class GameUI extends ConsoleHost implements Console.Directory, UI.Notice.
 		invwnd.pack();
 		invwnd.hide();
 		add(invwnd, Utils.getprefc("wndc-inv", new Coord(100, 100)));
+	    invwnd.wireSortForInventory(maininv);
 	} else if(place == "equ") {
 	    equwnd = new Hidewnd(Coord.z, "Equipment");
 	    equwnd.add(child, Coord.z);
@@ -1275,9 +1283,10 @@ public class GameUI extends ConsoleHost implements Console.Directory, UI.Notice.
 			meters.add(child);
 			meterHandled = true;
 		    } else if (resName.equals("gfx/hud/meter/nrj")) {
-			// Energy meter: anchor to bottom of screen
+			// Energy meter: anchor to bottom of screen by default, draggable (middle-click), position saved
 			energyMeter = im;
-			add(child, new Coord(sz.x / 2 - IMeter.fsz.x / 2, sz.y - IMeter.fsz.y - UI.scale(5)));
+			im.draggable = true;
+			add(child, Utils.getprefc("wndc-stam-meter", new Coord(sz.x / 2 - IMeter.fsz.x / 2, sz.y - IMeter.fsz.y - UI.scale(5))));
 			meters.add(child);
 			meterHandled = true;
 		    }
@@ -1549,6 +1558,15 @@ public class GameUI extends ConsoleHost implements Console.Directory, UI.Notice.
 	}
 
 	public boolean clickloc(Location loc, int button, boolean press) {
+	    if(haven.automated.MinesweeperBot.awaitingGoalPick && button == 1 && !press && sessloc != null && loc.seg == sessloc.seg) {
+		haven.automated.MinesweeperBot.awaitingGoalPick = false;
+		if(minesweeperBot != null) {
+		    // dloc.tc = sessloc.tc + playerWorldTile, so loc.tc = sessloc.tc + clickedWorldTile.
+		    // Subtract sessloc.tc to recover the actual world tile coordinate.
+		    minesweeperBot.receiveGoalTile(loc.tc.sub(sessloc.tc));
+		}
+		return(true);
+	    }
 	    if(press) {
 		mvclick(map, null, loc, null, button);
 		return(true);
@@ -1632,6 +1650,10 @@ public class GameUI extends ConsoleHost implements Console.Directory, UI.Notice.
 	    afk = false;
 	}
 	mapfiletick();
+	if(botAreaManager == null && map != null)
+	    botAreaManager = new haven.automated.areas.BotAreaManager(this);
+	if(botAreaManager != null)
+	    botAreaManager.tick(dt);
 	if(OptWnd.autoDrinkingCheckBox.a && getmeter("stam", 0) != null){
 		float meterFullness = OptWnd.autoDrinkingThresholdTextEntry.text().isEmpty() ? 0.75f : Integer.parseInt(OptWnd.autoDrinkingThresholdTextEntry.text())/100f;
 		if (getmeter("stam", 0).a < meterFullness) {
@@ -1780,6 +1802,11 @@ public class GameUI extends ConsoleHost implements Console.Directory, UI.Notice.
 	} else if((sender == iconwnd) && (msg == "close")) {
 		iconwnd.show(!iconwnd.visible());
 	    return;
+	} else if((sender == optsrchwnd) && (msg == "close")) {
+	    Utils.setprefc("wndc-optsrch", optsrchwnd.c);
+	    ui.destroy(optsrchwnd);
+	    optsrchwnd = null;
+	    return;
 	}
 	super.wdgmsg(sender, msg, args);
     }
@@ -1811,6 +1838,50 @@ public class GameUI extends ConsoleHost implements Console.Directory, UI.Notice.
 		fitwdg(wnd);
 		setfocus(wnd);
 	    }
+	}
+    }
+
+    /* Hurricane addition: settings-search window toggle. Reached via the
+     * "Search Settings" entry under Custom Client Extras > Toggles in the
+     * action-menu grid (see MenuGrid.useCustom), not a standalone button --
+     * every icon-row widget in this UI is a full-panel baked image tied to
+     * one specific slot, so there's no clean way to bolt on a new icon
+     * without proper art tooling. */
+    public haven.automated.areas.BotAreaManager botAreaManager;
+    public haven.automated.areas.BotAreasWindow botAreasWindow;
+
+    /* Bot-area framework test UI. Toggle with console command :areas */
+    public void toggleBotAreasWindow() {
+	if(botAreaManager == null)
+	    botAreaManager = new haven.automated.areas.BotAreaManager(this);
+	if(botAreasWindow == null) {
+	    botAreasWindow = add(new haven.automated.areas.BotAreasWindow(this, botAreaManager), UI.scale(250, 150));
+	} else {
+	    botAreasWindow.show(!botAreasWindow.visible);
+	}
+    }
+
+    public haven.automated.bots.TreeChopperWindow treeChopperWindow;
+
+    /* First bot built on the area framework. Toggle with console command :chopper */
+    public void toggleTreeChopperWindow() {
+	if(botAreaManager == null)
+	    botAreaManager = new haven.automated.areas.BotAreaManager(this);
+	if(treeChopperWindow == null) {
+	    treeChopperWindow = add(new haven.automated.bots.TreeChopperWindow(this, botAreaManager), UI.scale(280, 180));
+	} else {
+	    treeChopperWindow.show(!treeChopperWindow.visible);
+	}
+    }
+
+    public void toggleoptsearch() {
+	if(optsrchwnd == null) {
+	    optsrchwnd = new OptSearch(opts);
+	    fitwdg(GameUI.this.add(optsrchwnd, Utils.getprefc("wndc-optsrch", new Coord(200, 200))));
+	} else {
+	    Utils.setprefc("wndc-optsrch", optsrchwnd.c);
+	    ui.destroy(optsrchwnd);
+	    optsrchwnd = null;
 	}
     }
 
@@ -2229,8 +2300,6 @@ public class GameUI extends ConsoleHost implements Console.Directory, UI.Notice.
 			}
 		}
     combatBarsWdg.resize(sz);
-    if (energyMeter != null)
-	energyMeter.c = new Coord(sz.x / 2 - IMeter.fsz.x / 2, sz.y - IMeter.fsz.y - UI.scale(5));
     }
     
     public void presize() {
@@ -2350,6 +2419,16 @@ public class GameUI extends ConsoleHost implements Console.Directory, UI.Notice.
 		public void run(Console cons, String[] args) {
 		    afk = true;
 		    wdgmsg("afk");
+		}
+	    });
+	cmdmap.put("areas", new Console.Command() {
+		public void run(Console cons, String[] args) {
+		    toggleBotAreasWindow();
+		}
+	    });
+	cmdmap.put("chopper", new Console.Command() {
+		public void run(Console cons, String[] args) {
+		    toggleTreeChopperWindow();
 		}
 	    });
 	cmdmap.put("act", new Console.Command() {
