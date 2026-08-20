@@ -30,6 +30,23 @@ import java.util.Iterator;
 import static java.lang.Math.PI;
 
 public class Coord2d implements Comparable<Coord2d>, java.io.Serializable {
+    /**
+     * Pinned, so the hitbox cache survives edits to this class.
+     *
+     * Without an explicit id the JVM computes one from the class's shape, and
+     * every method added or signature changed here silently invalidates
+     * everything ever serialised — which for this class means `hitboxes.db`,
+     * a cache of CollisionBox[] that holds Coord2d. The symptom is a wall of
+     * "local class incompatible: stream classdesc serialVersionUID = ... local
+     * class serialVersionUID = ..." at startup and a hitbox cache that quietly
+     * stops working, nowhere near whatever was actually edited.
+     *
+     * Only x and y are written, and neither is going to change meaning, so
+     * pinning it costs nothing and stops the cache being thrown away by
+     * unrelated work.
+     */
+    private static final long serialVersionUID = 1L;
+
     public double x, y;
     public static final Coord2d z = new Coord2d(0, 0);
 

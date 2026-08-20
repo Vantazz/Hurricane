@@ -120,21 +120,63 @@ public class Portals {
     }
 
     /**
-     * The nearest portal to {@code near}, preferring one whose resource matches
-     * {@code wantRes} (what was recorded when this crossing was learned).
+     * The nearest portal to {@code near} whose resource is {@code wantRes} —
+     * what was recorded when this crossing was learned — or null.
      *
      * @param radius how far from {@code near} to look, in world units
      */
     public static Portal find(GameUI gui, Coord2d near, String wantRes, double radius) {
-        Portal wanted = null, any = null;
-        double bestWanted = Double.MAX_VALUE, bestAny = Double.MAX_VALUE;
+        // The doorway that was RECORDED, or none.
+        //
+        // This used to fall back to the nearest portal of any kind when the
+        // wanted one was not within the radius, and that fallback is how a bot
+        // walks into somebody else's house. A route records a specific door
+        // because a door is the only thing that leads where the route says: a
+        // building has its own inside, so the nearest OTHER door is not a
+        // worse version of the right answer, it is a different destination.
+        //
+        // The search radius is generous and the map streams in as you approach,
+        // so "not found yet" is the common case and is answered correctly by
+        // null — the caller heads for the recorded position and asks again.
+        // Answering it with a neighbour's front door instead turns a moment of
+        // patience into a trip inside the wrong building.
+        //
+        // Where the question really is "any way out of here", ask nearby()
+        // directly. That is a different question and it has its own callers.
+        Portal wanted = null, here = null;
+        double bestWanted = Double.MAX_VALUE, bestHere = Double.MAX_VALUE;
         for (Portal p : nearby(gui, near, radius)) {
             double dist = p.pos.dist(near);
-            if (p.res.equals(wantRes) && dist < bestWanted) { bestWanted = dist; wanted = p; }
-            if (dist < bestAny) { bestAny = dist; any = p; }
+            if (p.res.equals(wantRes)) {
+                if (dist < bestWanted) { bestWanted = dist; wanted = p; }
+            } else if (dist <= SAME_SPOT_TILES * TILE && dist < bestHere) {
+                // A doorway standing ON the recorded spot IS the recorded
+                // doorway, whatever its resource string has drifted to.
+                bestHere = dist;
+                here = p;
+            }
         }
-        return (wanted != null) ? wanted : any;
+        return (wanted != null) ? wanted : here;
     }
+
+    /**
+     * How near the record a differently-named doorway may be and still count.
+     *
+     * The tight version of this test — resource must match exactly, or nothing —
+     * refuses the right house whenever the recorded name and the live one
+     * disagree, and they disagree for dull reasons: a record written before a
+     * building was upgraded, a door mesh named differently from its building.
+     * The bot then walks up to the house it wants and reports no doorway there.
+     *
+     * The loose version — nearest portal of any kind, anywhere in the search
+     * radius — walks into the neighbours' house, because a different door is a
+     * different destination rather than a worse answer.
+     *
+     * Position is the discriminator. A crossing record carries a place as well
+     * as a name, and a doorway a couple of tiles from where one was recorded is
+     * that one. Twenty tiles away it is somebody else's.
+     */
+    private static final double SAME_SPOT_TILES = 3.0;
 
     /**
      * Every portal within {@code radius} of a point, nearest first.
@@ -366,14 +408,84 @@ public class Portals {
      */
     public static boolean runClear(GameUI gui, Portal p, Coord2d from) {
         Obstacles.Field f = runField(gui, p);
-        return (f == null) || f.segClearOf(from, p.pos, FOOT);
+        return (f == null) || runOk(f, from, p.pos);
+    }
+
+    /**
+     * Which objects the run into a doorway actually crosses.
+     *
+     * Purely a report — it decides nothing. The check that refuses says only
+     * that something is in the way, which is no help at all when the answer is
+     * the same from every direction and distance: that shape means whatever it
+     * is sits ON the doorway, and no amount of choosing a better spot will ever
+     * clear it. Naming it settles in one line what is otherwise guesswork.
+     */
+    public static String across(GameUI gui, Portal p, Coord2d from) {
+        StringBuilder b = new StringBuilder();
+        try {
+            java.util.Set<Long> skip = new java.util.HashSet<>();
+            skip.add(p.gobId);
+            try {
+                skip.addAll(haven.automated.movement.MoveProfile.detect(gui).ignore);
+            } catch (RuntimeException e) {
+            }
+            long self = (gui.map == null) ? -1 : gui.map.plgob;
+            for (Gob g : haven.Utils.getAllGobs(gui)) {
+                if (g.id == self || skip.contains(g.id)) continue;
+                if (g.rc.dist(p.pos) > RUN_FIELD_TILES * TILE) continue;
+                Obstacles.Field one = Obstacles.index(Obstacles.near(
+                    java.util.Collections.singletonList(g), p.gobPos,
+                    RUN_FIELD_TILES * TILE, -1, java.util.Collections.emptySet()));
+                if (one.segClearOf(from, p.pos, FOOT)) continue;
+                String n;
+                try {
+                    Resource res = g.getres();
+                    n = (res == null) ? "?" : res.name;
+                    n = n.substring(n.lastIndexOf('/') + 1);
+                } catch (RuntimeException e) {
+                    n = "?";
+                }
+                if (b.length() > 0) b.append(", ");
+                b.append(n).append('@').append(g.rc.floor(MCache.tilesz))
+                 .append(" (id ").append(g.id).append(')');
+            }
+        } catch (RuntimeException e) {
+            return "?";
+        }
+        return (b.length() == 0)
+            ? "nothing nameable — the doorway's own geometry" : b.toString();
     }
 
     /** Can we stand here and be walked straight into the doorway from it? */
     private static boolean clearRun(Obstacles.Field f, Coord2d spot, Coord2d gob) {
         if (f == null) return true;         // nothing loaded to judge with
-        return f.ptClear(spot, FOOT) && f.segClearOf(spot, gob, FOOT);
+        return f.ptClear(spot, FOOT) && runOk(f, spot, gob);
     }
+
+    /**
+     * Is the way into a doorway clear, up to the doorway?
+     *
+     * The run ENDS at the door, and testing it to the last unit does not stop
+     * there: {@link Portal#pos} sits a little way inside the opening, so a
+     * segment drawn the whole way to it passes through the doorway and collides
+     * with whatever stands behind. The check then refuses because of an object
+     * on the far side of the thing being walked into — which no choice of
+     * approach can ever clear, so it reads as "something is across the way" from
+     * every direction and every distance. The obstruction was never on the way.
+     *
+     * So the last stretch is not tested. Anything genuinely across the entrance
+     * — a cart parked in it, a fence — is far bigger than that and still fails.
+     */
+    private static boolean runOk(Obstacles.Field f, Coord2d from, Coord2d door) {
+        Coord2d d = door.sub(from);
+        double len = d.abs();
+        if (len <= MOUTH) return true;      // already in the doorway
+        Coord2d end = from.add(d.mul((len - MOUTH) / len));
+        return f.segClearOf(from, end, FOOT);
+    }
+
+    /** How much of the run belongs to the doorway rather than the way to it. */
+    private static final double MOUTH = TILE * 0.75;
 
     private static final double FOOT = haven.automated.movement.MoveProfile.FOOT_RADIUS;
 

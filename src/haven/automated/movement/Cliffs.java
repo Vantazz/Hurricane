@@ -105,4 +105,63 @@ public class Cliffs {
     public static boolean at(MCache mc, Coord2d p) {
         return tile(mc, p.floor(MCache.tilesz));
     }
+
+    /**
+     * How much height a tile may vary across and still count as level.
+     *
+     * A guess, and a public one so it can be moved without a rebuild. Too small
+     * and there is nowhere to put anything down on natural ground; too large and
+     * the server refuses a placement the bot thought was fine.
+     */
+    public static double flatTolerance = 0.5;
+
+    /**
+     * Is this tile flat enough to build or stack on?
+     *
+     * A stricter question than {@link #tile}, and a different one. That asks
+     * whether an edge is a cliff — a break big enough to stop a cart — and a
+     * tile can be well short of that and still be a slope. Some things refuse to
+     * go down on a slope at all: a stockpile is one, and the refusal is silent,
+     * so it reads as a placement that simply never happened.
+     *
+     * Measured across the tile's own four corners, which is what the ground
+     * under it actually is. {@code getfz} is sampled at grid vertices, so a tile
+     * at {@code tc} is bounded by {@code tc}, {@code tc+(1,0)}, {@code tc+(0,1)}
+     * and {@code tc+(1,1)}.
+     */
+    public static boolean flat(MCache mc, Coord tc) {
+        if (mc == null || tc == null) return false;
+        try {
+            double lo = Double.MAX_VALUE, hi = -Double.MAX_VALUE;
+            for (int dy = 0; dy <= 1; dy++) {
+                for (int dx = 0; dx <= 1; dx++) {
+                    double z = mc.getfz(tc.add(dx, dy));
+                    lo = Math.min(lo, z);
+                    hi = Math.max(hi, z);
+                }
+            }
+            return (hi - lo) <= flatTolerance;
+        } catch (RuntimeException e) {       // includes Loading
+            // Unread ground is not known to be flat, and guessing yes here
+            // spends a placement to find out.
+            return false;
+        }
+    }
+
+    /** The height spread across a tile, for a log. */
+    public static double relief(MCache mc, Coord tc) {
+        try {
+            double lo = Double.MAX_VALUE, hi = -Double.MAX_VALUE;
+            for (int dy = 0; dy <= 1; dy++) {
+                for (int dx = 0; dx <= 1; dx++) {
+                    double z = mc.getfz(tc.add(dx, dy));
+                    lo = Math.min(lo, z);
+                    hi = Math.max(hi, z);
+                }
+            }
+            return hi - lo;
+        } catch (RuntimeException e) {
+            return -1;
+        }
+    }
 }

@@ -46,6 +46,16 @@ public class IMeter extends LayerMeter {
 	private Tex tipTex;
 	public static String characterCurrentHealth;
 	public static double characterSoftHealthPercent;
+	/** The health tooltip exactly as the server sent it, all figures intact.
+	 *  The display deliberately drops the middle one, which is fine for a
+	 *  health bar and no good for anything that wants to know it. */
+	private static volatile String rawHealthTip;
+
+	public static String healthTip() {
+		String s = rawHealthTip;
+		return (s == null) ? "?" : s;
+	}
+
 	private boolean ponyAlarmPlayed = false;
 	private boolean energyAlarmTriggered = false;
 	private boolean dangerEnergyAlarmTriggered = false;
@@ -205,6 +215,8 @@ public class IMeter extends LayerMeter {
 		if (msg == "tip") {
 			String value = ((String)args[0]).split(":")[1].replaceAll("(\\(.+\\))", "");
 			if (value.contains("/")) { // ND: this part removes the HHP, so I only show the SHP and MHP
+				// Keep the original before anything is discarded from it.
+				rawHealthTip = ((String)args[0]).trim();
 				String[] hps = value.split("/");
 				if (hps.length == 4) { // ND: Sparring adds a 4th value
 					sparring = true;

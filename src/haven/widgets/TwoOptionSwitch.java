@@ -48,6 +48,15 @@ public class TwoOptionSwitch<T> extends Widget {
 
     public String getSelected() { return (String) items.get(selectedIndex); }
 
+    /** Set the switch by value, firing {@link #changed} exactly as a click
+     *  would — so a restored setting takes effect rather than merely showing. */
+    public void select(String value) {
+        int i = items.indexOf(value);
+        if (i < 0 || i == selectedIndex) return;
+        selectedIndex = i;
+        changed(getSelected(), selectedIndex);
+    }
+
     @Override
     public void resize(Coord newSize) {
         Coord scaled = UI.scale(newSize);

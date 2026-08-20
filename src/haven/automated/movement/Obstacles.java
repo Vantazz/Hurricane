@@ -93,6 +93,154 @@ public class Obstacles {
      * Same source and the same open-gate handling as {@link Nav}, so the two
      * cannot disagree about what is solid.
      */
+    /**
+     * How big a kind of thing is, as the pathfinder understands it.
+     *
+     * The same source everything else collides against — the cached collision
+     * boxes, read through the same shared reader — so a bot packing objects on
+     * the ground and a walker routing between them agree about their size. Any
+     * other measurement is a second opinion, and a second opinion here means
+     * logs stacked at a spacing nothing else believes in.
+     *
+     * @return half-extents in the object's own frame, or null if nothing is
+     *         known about it yet.
+     */
+    /**
+     * A footprint: where it sits relative to its object, and how big it is.
+     *
+     * Both halves are needed and only one was being kept. A collision box is not
+     * obliged to be centred on the thing that owns it — plenty run from zero to
+     * their own length — so a size without an offset describes a box of the
+     * right dimensions in the wrong place, out by half its own length. Every
+     * consequence of that looks like a different bug: outlines that do not match
+     * what the client draws, packing that leaves holes, a parking test that
+     * cannot find room in an empty field.
+     */
+    public static final class Box {
+        /** Middle of the box in the object's own frame. */
+        public final Coord2d off;
+        /** Half its width and height, in the same frame. */
+        public final Coord2d half;
+
+        public Box(Coord2d off, Coord2d half) { this.off = off; this.half = half; }
+
+        /** Where the middle of it actually is, for an object placed here. */
+        public Coord2d at(Coord2d gobPos, double ang) {
+            double c = Math.cos(ang), s = Math.sin(ang);
+            return new Coord2d(gobPos.x + (off.x * c) - (off.y * s),
+                               gobPos.y + (off.x * s) + (off.y * c));
+        }
+
+        /** Where the OBJECT must go for its middle to land here — the inverse,
+         *  and the one a placement needs, since a placement positions the
+         *  object and we care where its box ends up. */
+        public Coord2d place(Coord2d boxCentre, double ang) {
+            double c = Math.cos(ang), s = Math.sin(ang);
+            return new Coord2d(boxCentre.x - ((off.x * c) - (off.y * s)),
+                               boxCentre.y - ((off.x * s) + (off.y * c)));
+        }
+    }
+
+    /** The full footprint, read from the layers the client draws. */
+    public static Box boxOf(Gob g) {
+        double[] b = spanOf(g);
+        if (b == null) return null;
+        return new Box(new Coord2d((b[0] + b[1]) / 2, (b[2] + b[3]) / 2),
+                       new Coord2d((b[1] - b[0]) / 2, (b[3] - b[2]) / 2));
+    }
+
+    /**
+     * How big a thing is — read from the same layers the client draws.
+     *
+     * This is the box Shift+B outlines, and it is arrived at the same way
+     * {@code HidingBox} arrives at it: the negative-space layer and the obstacle
+     * polygons, off the gob's own resource, following the render link when the
+     * geometry lives on a linked mesh rather than on the gob's resource itself.
+     * That last part is not a detail — plenty of objects carry no collision
+     * layer of their own and every reader that forgets to follow the link finds
+     * nothing and calls it unknown.
+     *
+     * Which is what kept happening. The cached box map is populated from gobs as
+     * they are met and consulted by name; asked about something not yet in it,
+     * it answers nothing, and callers turned nothing into a guess. A guess is
+     * never right and is not even wrong in a fixed direction, so a log packed by
+     * one is packed at a size nobody else in the client believes in. Read the
+     * layers and there is nothing to guess.
+     *
+     * @return half-extents in the object's own frame, or null while the
+     *         resource is still loading — never an invented number.
+     */
+    public static Coord2d halfExtentOf(Gob g) {
+        double[] b = spanOf(g);
+        if (b == null) return null;
+        return new Coord2d((b[1] - b[0]) / 2, (b[3] - b[2]) / 2);
+    }
+
+    /** {minX, maxX, minY, maxY} of everything solid about this object. */
+    private static double[] spanOf(Gob g) {
+        if (g == null) return null;
+        try {
+            Resource res = g.getres();
+            if (res == null) return null;
+            // The collision geometry may live on a linked mesh.
+            for (haven.RenderLink.Res link : res.layers(haven.RenderLink.Res.class)) {
+                if (link.l instanceof haven.RenderLink.MeshMat) {
+                    Resource linked = ((haven.RenderLink.MeshMat) link.l).mesh.get();
+                    if (linked != null) { res = linked; break; }
+                }
+            }
+            double lox = Double.MAX_VALUE, loy = Double.MAX_VALUE;
+            double hix = -Double.MAX_VALUE, hiy = -Double.MAX_VALUE;
+            boolean any = false;
+            for (Resource.Neg neg : res.layers(Resource.Neg.class)) {
+                if (neg == null || neg.ac == null || neg.bc == null) continue;
+                lox = Math.min(lox, Math.min(neg.ac.x, neg.bc.x));
+                hix = Math.max(hix, Math.max(neg.ac.x, neg.bc.x));
+                loy = Math.min(loy, Math.min(neg.ac.y, neg.bc.y));
+                hiy = Math.max(hiy, Math.max(neg.ac.y, neg.bc.y));
+                any = true;
+            }
+            for (Resource.Obstacle ob : res.layers(Resource.Obstacle.class)) {
+                if (ob == null || ob.p == null || "build".equals(ob.id)) continue;
+                for (Coord2d[] poly : ob.p) {
+                    if (poly == null) continue;
+                    for (Coord2d c : poly) {
+                        lox = Math.min(lox, c.x); hix = Math.max(hix, c.x);
+                        loy = Math.min(loy, c.y); hiy = Math.max(hiy, c.y);
+                        any = true;
+                    }
+                }
+            }
+            if (!any || hix <= lox || hiy <= loy) return null;
+            return new double[]{lox, hix, loy, hiy};
+        } catch (Loading l) {
+            return null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    public static Coord2d halfExtentOf(String rn) {
+        if (rn == null) return null;
+        HitBoxes.CollisionBoxSecondary[] boxes = HitBoxes.collisionBoxMap.get(rn);
+        if (boxes == null) return null;
+        double lox = Double.MAX_VALUE, loy = Double.MAX_VALUE;
+        double hix = -Double.MAX_VALUE, hiy = -Double.MAX_VALUE;
+        boolean any = false;
+        for (HitBoxes.CollisionBoxSecondary box : boxes) {
+            if (box == null || box.coords == null) continue;
+            Coord2d[] shape = Nav.shapeOf(box.coords);
+            if (shape == null) continue;
+            for (Coord2d c : shape) {
+                lox = Math.min(lox, c.x); hix = Math.max(hix, c.x);
+                loy = Math.min(loy, c.y); hiy = Math.max(hiy, c.y);
+                any = true;
+            }
+        }
+        if (!any || hix <= lox || hiy <= loy) return null;
+        return new Coord2d((hix - lox) / 2, (hiy - loy) / 2);
+    }
+
     public static List<Poly> near(List<Gob> gobs, Coord2d centre, double radius,
                                   long selfId, Set<Long> ignore) {
         List<Poly> out = new ArrayList<>();

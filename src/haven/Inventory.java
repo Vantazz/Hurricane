@@ -129,6 +129,9 @@ public class Inventory extends Widget implements DTarget {
     }
     
     public void addchild(Widget child, Object... args) {
+	// The client saying an item arrived, so nothing has to poll for it.
+	// See haven.automated.bot.Live.
+	try { haven.automated.bot.Live.invChanged(); } catch(Throwable ignored) {}
 	add(child);
 	Coord c = (Coord)args[0];
 	if(child instanceof GItem) {
@@ -138,6 +141,7 @@ public class Inventory extends Widget implements DTarget {
     }
     
     public void cdestroy(Widget w) {
+	try { haven.automated.bot.Live.invChanged(); } catch(Throwable ignored) {}
 	super.cdestroy(w);
 	if(w instanceof GItem) {
 	    GItem i = (GItem)w;

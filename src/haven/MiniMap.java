@@ -82,6 +82,10 @@ public class MiniMap extends Widget {
 	private boolean allowZooming = false;
     protected DisplayGrid[] display = {};
     protected Area dgext, dtext;
+    /** Grids kept beyond the visible edge, so anything drawn from the display
+     *  set — icons, markers, gridlines — still has its grid when it is only
+     *  half on screen. */
+    private static final int MARGIN_GRIDS = 3;
     protected Segment dseg;
     protected int dlvl;
     protected Location dloc;
@@ -862,9 +866,44 @@ public class MiniMap extends Widget {
 	Coord hsz = sz.div(2);
 	int safezoom = calcDrawLevel();
 	Coord zmaps = cmaps.mul(safezoom);
-	Area next = Area.sized(loc.tc.sub(hsz.mul(UI.unscale((safezoom)))).div(zmaps).sub(2, 2),
-	    UI.unscale(sz).div(cmaps).add(6, 6));
-	if((display == null) || (loc.seg != dseg) || (dlvl != calcDrawLevel()) || !next.equals(dgext)) {
+	// Both corners from one piece of tile arithmetic.
+	//
+	// The origin used to be offset by hsz * UI.unscale(safezoom) while the
+	// size was UI.unscale(sz) / cmaps — two different reckonings of how much
+	// world fits on screen, and they only agree when the UI is unscaled and
+	// the zoom is exactly 1. UI.unscale(int) ROUNDS, so on a scaled UI
+	// unscale(1) and unscale(2) are both 1: the origin shifts by one zoom
+	// step's worth while the extent assumes another, which is why the drawn
+	// map sits offset from the window with a band of black down one side and
+	// less of the map showing than the viewfinder has room for.
+	//
+	// So: work out how many TILES the window covers, at the real zoom, and
+	// derive both edges from that. The two cannot disagree because there is
+	// only one of them, and no small integer is put through unscale on the
+	// way. A grid of margin either side so a partly-visible grid at an edge
+	// is fetched rather than left black until it is fully on screen.
+	float tpp = scalef();                       // tiles per screen pixel
+	Coord half = new Coord((int) Math.ceil(hsz.x * tpp) + 1,
+			       (int) Math.ceil(hsz.y * tpp) + 1);
+	// Generously, and that margin is load-bearing.
+	//
+	// dgext is not only what gets DRAWN — the icons, the markers, the
+	// gridlines and the zoom-out test all walk it. The first version of this
+	// kept the corrected alignment but trimmed the slack the old computation
+	// happened to carry (two grids before, four after), and everything that
+	// rides on the extent lost its edges with it: animals and markers near
+	// the border of the view stopped appearing, because their grid was no
+	// longer in the set.
+	//
+	// The alignment is what needed fixing. The margin was never the bug, so
+	// it is back, and a little wider than the drawing strictly needs.
+	Coord gul = loc.tc.sub(half).div(zmaps).sub(MARGIN_GRIDS, MARGIN_GRIDS);
+	Coord gbr = loc.tc.add(half).div(zmaps).add(MARGIN_GRIDS + 1, MARGIN_GRIDS + 1);
+	Area next = new Area(gul, gbr);
+	// Whether the DRAW LEVEL changed, as opposed to merely which grids are on
+	// screen. Momentum belongs to the first and not the second.
+	boolean levelChanged = (dlvl != calcDrawLevel()) || (loc.seg != dseg);
+	if((display == null) || levelChanged || !next.equals(dgext)) {
 	    DisplayGrid[] nd = new DisplayGrid[next.rsz()];
 	    if((display != null) && (loc.seg == dseg) && (dlvl == calcDrawLevel())) {
 		for(Coord c : dgext) {
@@ -877,6 +916,16 @@ public class MiniMap extends Widget {
 	    dlvl = calcDrawLevel();
 	    dgext = next;
 	    dtext = Area.sized(next.ul.mul(zmaps), next.sz().mul(zmaps));
+	    // Only on a level change, never on the extent simply sliding.
+	    //
+	    // This used to fire whenever `next` differed from `dgext` at all,
+	    // which was survivable while the extent was coarse enough to change
+	    // rarely. Now that it tracks the viewport honestly it changes on
+	    // almost every zoom step — so a scroll spent its momentum being
+	    // repeatedly zeroed, which reads as zooming slowly and stalling
+	    // against itself. Sliding by a grid is not a reason to stop a
+	    // gesture the user is still making.
+	    if(levelChanged)
 		zoomMomentum = 0;
 	}
 	dloc = loc;
@@ -1601,6 +1650,11 @@ public class MiniMap extends Widget {
 
     public void mvclick(MapView mv, Coord mc, Location loc, Gob gob, int button) {
 	if(mc == null) mc = ui.mc;
+	// Same rule as on the map itself: a left click contradicts a route in
+	// progress, so it cancels one. Ahead of the segment check, because a
+	// click on another segment is still the player saying "stop that".
+	if(button == 1)
+	    haven.automated.movement.WalkHere.stopIfWalking(ui.gui);
 	if((sessloc != null) && (sessloc.seg == loc.seg)) {
 	    if(gob == null) {
 			if(ui.modmeta && button == 3){

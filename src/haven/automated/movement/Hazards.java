@@ -28,6 +28,58 @@ public class Hazards {
         void collect(List<Hazard> out);
     }
 
+    // ── What is actually worth avoiding ──────────────────────────────────────
+
+    /**
+     * Creatures the avoidance ignores, whatever the aggro list says.
+     *
+     * {@link AUtils#potentialAggroTargets} answers a different question from the
+     * one the walker is asking. It is the list of things a player might
+     * reasonably swing at, and it is right for that — but "could be attacked"
+     * and "is worth planning a detour around" are not the same set, and the
+     * gap between them is paid for in route quality. A fox will not trouble a
+     * grown character and ants will not trouble anybody, yet every one of them
+     * punches a keep-out hole in the local grid, bends routes around ground that
+     * is perfectly safe, and — because a bot standing still checks the wider
+     * alarm radius between every action — makes work stop and back away from a
+     * fox trotting past.
+     *
+     * Subtracted here rather than deleted from the aggro list, because the aggro
+     * bots still want to be able to target them. One list, two readings, and
+     * this is the one that means "get out of the way of".
+     *
+     * <p><b>The anthill soldiers stay.</b> {@code queenant}, {@code warriorant},
+     * {@code royalguardant} and {@code redants} are not the ants that wander
+     * through a meadow; they are what lives down an anthill and they will kill a
+     * character who stands next to one. The client's own list already groups
+     * them apart from {@code ants/ants} for that reason, and this game is
+     * permadeath — so "ants" here means the critter, and anything wanting the
+     * soldiers gone too has to say so on purpose.
+     *
+     * Live and mutable: add or remove a resource name and the next planning pass
+     * uses it. No rebuild.
+     */
+    public static final java.util.Set<String> ignored =
+        java.util.concurrent.ConcurrentHashMap.newKeySet();
+    static {
+        ignored.add("gfx/kritter/ants/ants");
+        ignored.add("gfx/kritter/fox/fox");
+    }
+
+    /**
+     * Is this creature worth planning around?
+     *
+     * The one place the question is answered, so the framework walker, the old
+     * walker and anything written later cannot end up disagreeing about which
+     * animals matter — which would show as a route that avoids a fox and a
+     * bot that walks straight past one, or the reverse.
+     */
+    public static boolean dangerous(String resName) {
+        return resName != null
+            && !ignored.contains(resName)
+            && AUtils.potentialAggroTargets.contains(resName);
+    }
+
     // ── Implementations ──────────────────────────────────────────────────────
 
     /** A moving creature. Predicts forward along its actual velocity vector. */
@@ -118,9 +170,10 @@ public class Hazards {
 
     /**
      * Live creatures. Which resources count as dangerous stays a NAME LIST
-     * ({@link AUtils#potentialAggroTargets}) because the client genuinely has no
-     * hostility flag to derive it from — but it enters the planner as one
-     * pluggable source among several rather than as an inline test.
+     * ({@link AUtils#potentialAggroTargets}, less {@link #ignored}) because the
+     * client genuinely has no hostility flag to derive it from — but it enters
+     * the planner as one pluggable source among several rather than as an
+     * inline test.
      */
     public static class Creatures implements Source {
         private final GameUI gui;
@@ -149,7 +202,7 @@ public class Hazards {
                 }
                 if (rn.equals("gfx/borka/body")) {
                     if (!includePlayers) continue;
-                } else if (!AUtils.potentialAggroTargets.contains(rn)) {
+                } else if (!dangerous(rn)) {
                     continue;
                 }
                 if (Boolean.TRUE.equals(gob.knocked)) continue; // KO'd or dead

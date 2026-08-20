@@ -89,6 +89,7 @@ public class Traveller {
     private final Steersman steer;
     public Consumer<String> statusSink = null;
 
+
     public Traveller(GameUI gui, Crossings world, Steersman steer) {
         this.gui = gui;
         this.world = world;
@@ -126,11 +127,123 @@ public class Traveller {
      * one level are routinely unreachable from each other, and the planner is
      * the thing that knows that.
      */
+    /**
+     * Cross the world to a bot's own ground.
+     *
+     * The same job as the marked-area entry point below, without the registry:
+     * an {@link Anchor} is a grid and an offset and nothing else, so a bot can
+     * hold its own and never consult a shared list. That list is a testing
+     * interface for this framework, and a job that depends on whatever is
+     * currently in it breaks for reasons a long way from itself.
+     */
+    public Result travelTo(Anchor at) throws InterruptedException {
+        this.anchor = at;
+        this.area = null;
+        return travel(at.name, at.gridId, at.off.x + (at.size.x / 2),
+                      at.off.y + (at.size.y / 2));
+    }
+
     public Result travelTo(MarkedArea area) throws InterruptedException {
-        Crossings.Place dest = world.placeOf(area.gridId,
-            area.gridOffset.x + area.size.x / 2, area.gridOffset.y + area.size.y / 2);
+        this.area = area;
+        this.anchor = null;
+        return travel(area.name, area.gridId,
+                      area.gridOffset.x + (area.size.x / 2),
+                      area.gridOffset.y + (area.size.y / 2));
+    }
+
+    /** Whichever of the two we were given; exactly one is set. */
+    private MarkedArea area = null;
+    private Anchor anchor = null;
+
+    // ── Going home as a shortcut ─────────────────────────────────────────────
+
+    /** Whether a long route may be short-circuited by a hearth trip. */
+    public boolean useHearth = true;
+    /** Routes shorter than this are just walked; the hearth is not worth its
+     *  cooldown for a stroll. */
+    public double hearthWorthTiles = 150;
+    /** How much nearer the hearth must be before it is worth using, in tiles.
+     *  A margin, not a tie-break: the trip cannot be undone. */
+    public double hearthMarginTiles = 80;
+    /** Once per journey. Twice would be a loop with a cooldown in it. */
+    private boolean hearthTried = false;
+
+    /** The hearth fire, as the framework names it. */
+    private static final String HEARTH = "gfx/terobjs/pow";
+
+    /**
+     * How much shorter the trip would be if we started from the hearth.
+     *
+     * Answerable only when the hearth's own ground is known — which it is
+     * whenever a hearth fire is or has been in view, because {@link Crossings}
+     * already records where the player has been. Null means "cannot say", and
+     * cannot-say is a refusal here: guessing wrong spends a cooldown and puts
+     * the character somewhere they did not ask to be.
+     *
+     * @return tiles saved, or null when there is no honest comparison to make.
+     */
+    private Double homeGain(Crossings.Place dest, double cost) {
+        try {
+            Crossings.Place home = world.hearthPlace();
+            if (home == null || dest == null) return null;
+            Double fromHome = world.estimate(home, dest);
+            if (fromHome == null) return null;
+            double gain = cost - fromHome;
+            return (gain >= hearthMarginTiles) ? gain : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Travel to the hearth fire and wait until we are actually somewhere else.
+     *
+     * Arrival is the ground changing, not the progress bar finishing — the
+     * meter can stay up well after the teleport has landed, and waiting on it
+     * looks exactly like a bot that teleported and then died.
+     */
+    private boolean goHome() throws InterruptedException {
+        Gob me = (gui.map == null) ? null : gui.map.player();
+        Coord2d was = (me == null) ? null : me.rc;
+        gui.act("travel", "hearth");
+        long by = System.currentTimeMillis() + 30_000;
+        while (System.currentTimeMillis() < by) {
+            if (Thread.interrupted()) throw new InterruptedException();
+            Thread.sleep(250);
+            Gob now = (gui.map == null) ? null : gui.map.player();
+            if (now == null || now.rc == null) continue;
+            if (was != null && now.rc.dist(was) > 4 * haven.MCache.tilesz.x) return true;
+            // Or: nothing is running any more and there is a hearth beside us.
+            // Travelling home from beside the hearth barely moves the character,
+            // and read by displacement alone that is a failure.
+            if (gui.prog == null && nearHearth(now.rc)) return true;
+        }
+        return false;
+    }
+
+    private boolean nearHearth(Coord2d at) {
+        try {
+            for (Gob g : haven.Utils.getAllGobs(gui)) {
+                haven.Resource res = g.getres();
+                if (res == null || !HEARTH.equals(res.name)) continue;
+                if (!haven.automated.bot.Gobs.isHearth(g)) continue;
+                if (g.rc != null && g.rc.dist(at) <= 12 * haven.MCache.tilesz.x)
+                    return true;
+            }
+        } catch (RuntimeException e) {
+        }
+        return false;
+    }
+
+    private String label() {
+        return (anchor != null) ? anchor.name : (area != null ? area.name : "there");
+    }
+
+    private Result travel(String name, long gridId, int cx, int cy)
+            throws InterruptedException {
+        Crossings.Place dest = world.placeOf(gridId, cx, cy);
         if (dest == null) {
-            status("'" + area.name + "' is on a level that has never been mapped");
+            status("'" + name + "' is on a level that has never been mapped");
             return Result.UNKNOWN_LEVEL;
         }
 
@@ -153,6 +266,11 @@ public class Traveller {
         // Stale from a previous trip otherwise, which silently rules out a
         // perfectly good doorway on the first plan of this one.
         landedAt = null;
+        // Once per JOURNEY, not once per session. Left standing it would spend
+        // its one shortcut on the first long trip after login and walk every
+        // one after that, which is the sort of bug that only shows up as "it
+        // used to do that".
+        hearthTried = false;
 
         for (int hops = 0; hops < MAX_HOPS; hops++) {
             if (Thread.interrupted()) throw new InterruptedException();
@@ -173,6 +291,38 @@ public class Traveller {
             skip.addAll(crossingsAt(landedAt));
 
             Crossings.Plan plan = world.plan(here, dest, skip, allowDirect);
+
+            // Before walking a long way, consider going home instead.
+            //
+            // A hearth trip is instant and free, and it lands the character at
+            // the one place they actually live — which for anyone whose hearth
+            // is in a cave is on the far side of exactly the level change this
+            // route is trying to walk to. Two hundred tiles to a cave mouth, a
+            // transit, and two hundred more inside is a route the planner will
+            // happily pick when the answer was a keypress.
+            //
+            // Only when it is plainly better, and "plainly" is doing real work:
+            // the trip costs the hearth's cooldown and cannot be undone, so it
+            // is taken once per journey, only for genuinely long routes, and
+            // only when the destination is measurably nearer the hearth than it
+            // is to us. Anything less certain and walking is the safe answer.
+            if (plan != null && !hearthTried && useHearth
+                && plan.cost > hearthWorthTiles) {
+                Double gain = homeGain(dest, plan.cost);
+                if (gain != null) {
+                    hearthTried = true;
+                    status(String.format("'%s' is ~%.0f tiles away but only ~%.0f "
+                                         + "from the hearth — travelling home first",
+                                         label(), plan.cost, plan.cost - gain));
+                    if (goHome()) {
+                        unreachable.clear();
+                        allowDirect = true;
+                        landedAt = null;
+                        continue;               // re-plan from the hearth
+                    }
+                    status("The hearth travel didn't take — walking after all");
+                }
+            }
 
             // The door we came in by, when it is the only door there is.
             //
@@ -205,11 +355,11 @@ public class Traveller {
                     continue;
                 }
                 if (!skip.isEmpty()) {
-                    status("Every way I know of to '" + area.name
+                    status("Every way I know of to '" + label()
                            + "' is behind something I can't get past");
                     return Result.UNREACHABLE;
                 }
-                status("No known way from here to '" + area.name + "' — walk that "
+                status("No known way from here to '" + label() + "' — walk that "
                     + "route once by hand and it'll be remembered");
                 return Result.NO_ROUTE;
             }
@@ -219,22 +369,40 @@ public class Traveller {
                 // window and provably walled off, the answer is already known
                 // and the trip to the nearest point on the wrong side of the
                 // fence teaches nothing.
-                Coord2d goal = goalOf(area);
+                Coord2d goal = goalOf();
                 if (goal != null && !steer.reachableNow(goal) && allowDirect) {
                     allowDirect = false;
-                    status("'" + area.name + "' is walled off from here — looking for a way round");
+                    status("'" + label() + "' is walled off from here — looking for a way round");
                     continue;
                 }
-                status(String.format("Walking to '%s' (~%.0f tiles)", area.name, plan.cost));
+                status(String.format("Walking to '%s' (~%.0f tiles)", label(), plan.cost));
+                if (!plan.why.isEmpty()) status("route choice: " + plan.why);
+                // Never route at a point without knowing it is standable.
+                //
+                // The objective is the middle of a marked rectangle, and a
+                // rectangle marked for the cupboards standing in it has a
+                // cupboard in the middle. Handing that straight to the walker
+                // asks for a route into solid furniture: there is none, the full
+                // no-route timer is spent establishing that, and the objective
+                // is then reported unreachable from a tile away.
+                //
+                // Worked out once, here, into a local. An earlier attempt cached
+                // it in a field and got the lifetime wrong, so a later trip
+                // inherited an old destination on an old level — which is a far
+                // worse failure than the one being fixed.
+                Coord2d raw = goalOf();
+                final Coord2d go = (raw == null) ? null
+                                                 : steer.standableNear(raw, 12);
                 steer.arriveTolTiles = ARRIVE_TOL_TILES;
-                Steersman.Result r = steer.walkTo(() -> goalOf(area));
+                Steersman.Result r = steer.walkTo(
+                    () -> (go != null) ? go : goalOf());
                 if (r == Steersman.Result.INTERRUPTED) throw new InterruptedException();
                 if (r == Steersman.Result.NO_PLAYER) return Result.NO_PLAYER;
                 // Being told we arrived is not the same as being there. The
                 // tolerance is a slack radius round a point, and a palisade
                 // three tiles from the middle of a marked spot sits well inside
                 // it — so the marked ground itself is the test.
-                if (inside(area)) return Result.ARRIVED;
+                if (inside()) return Result.ARRIVED;
                 // Not standing on it, but nothing is sealing it off either —
                 // the middle of a marked spot is often occupied by the very
                 // barrel or chest it was marked for, and refusing to call that
@@ -243,11 +411,12 @@ public class Traveller {
                 // null target, since it is written to report only what it can
                 // prove — so an unresolvable objective would sail through this
                 // as an arrival.
-                Coord2d at = goalOf(area);
+                Coord2d at = goalOf();
                 if (r == Steersman.Result.ARRIVED && at != null && steer.reachableNow(at))
                     return Result.ARRIVED;
                 if (r == Steersman.Result.ARRIVED)
-                    status("Stopped short of '" + area.name + "' — something is in the way");
+                    status("Stopped short of '" + label() + "' — something is in the way");
+
                 if (!allowDirect) {
                     // Shut in, with the route graph already exhausted -- which is
                     // precisely what the escape hatch is for. Reaching this point
@@ -314,6 +483,10 @@ public class Traveller {
                                      ? String.format(" (%.0f tiles off)",
                                                      door.dist(self.rc) / haven.MCache.tilesz.x)
                                      : ""));
+            // What it chose between, and what each was costed at. A route two
+            // hundred tiles in the wrong direction is a decision, and a decision
+            // nobody can read is one nobody can correct.
+            if (!plan.why.isEmpty()) status("route choice: " + plan.why);
             switch (takeHop(hop)) {
                 case THROUGH:
                     landedAt = world.playerEndpoint();
@@ -384,7 +557,9 @@ public class Traveller {
     /** Where we most recently came out of a doorway. */
     private Crossings.Endpoint landedAt = null;
 
-    private Coord2d goalOf(MarkedArea area) {
+    private Coord2d goalOf() {
+        if (anchor != null) return anchor.centre(gui);
+        if (area == null) return null;
         return (gui.botAreaManager == null) ? area.centerWorld()
                                             : gui.botAreaManager.resolveCenter(area);
     }
@@ -403,12 +578,14 @@ public class Traveller {
      * as the stale numbers line up. The walk then reports having arrived
      * somewhere it has never been.
      */
-    private boolean inside(MarkedArea area) {
+    private boolean inside() {
         Gob me = (gui.map == null) ? null : gui.map.player();
         if (me == null) return false;
+        if (anchor != null) return anchor.contains(gui, me.rc.floor(haven.MCache.tilesz));
+        if (area == null) return false;
         // Resolvable now means the anchor is placeable on the level we are
         // standing on; null means the area is somewhere else entirely.
-        if (goalOf(area) == null) return false;
+        if (goalOf() == null) return false;
         try {
             return area.containsTile(me.rc.floor(haven.MCache.tilesz));
         } catch (RuntimeException e) {
@@ -591,7 +768,50 @@ public class Traveller {
                 status("Couldn't get near the recorded " + doorName(hop.from));
                 return HopResult.NO_APPROACH;
             }
-            status("No cave/door/minehole found at the recorded spot — skipping this route");
+            // With what IS there. "Nothing found" and "something found under
+            // another name" are different faults and only one of them is about
+            // the doorway: a record written before a building was upgraded
+            // names a resource that no longer exists, and the route is
+            // otherwise perfectly good.
+            StringBuilder saw = new StringBuilder();
+            int seen = 0;
+            for (Portals.Portal p : Portals.nearby(gui, at, SEARCH_RADIUS)) {
+                seen++;
+                if (saw.length() > 0) saw.append(", ");
+                saw.append(p.name()).append(String.format(" %.0ft", p.pos.dist(at) / haven.MCache.tilesz.x));
+                if (saw.length() > 120) { saw.append(", ..."); break; }
+            }
+            // Exactly where we were told, or roughly where we guessed?
+            //
+            // The single fact that separates the two explanations for standing
+            // somewhere with no doorway in it, and neither is visible from the
+            // outside. If the endpoint's grid was loaded, the spot was exact and
+            // the record is simply wrong. If it was not, the position came from
+            // the saved map's segment coordinates — and a segment merge shifts
+            // those wholesale, so we may have walked confidently to ground the
+            // doorway has never been near. Printed rather than guessed at,
+            // because the fix is different in each case.
+            boolean exact = world.exactly(hop.from);
+            status("No " + doorName(hop.from) + " at the recorded spot ("
+                   + (exact ? "grid loaded, so this spot is exact"
+                            : "GRID NOT LOADED — the spot was inferred from the "
+                              + "saved map and may be wrong") + ") — skipping "
+                   + "this route. Portals in sight: "
+                   + ((saw.length() == 0) ? "none" : saw.toString()));
+            // Disproved, not merely failed — so strike it off for good.
+            //
+            // Only on all three counts: we arrived, the spot was exact, and
+            // there was no doorway of ANY kind within the search radius. Seeing
+            // a doorway under another name is the "building was upgraded" case,
+            // where the route is fine and only the resource name is stale, and
+            // deleting that would throw away a good route. An inferred spot
+            // proves nothing at all about the doorway, only about the guess.
+            //
+            // Without this the record survives, is re-planned next run, and
+            // costs the same two hundred tiles of walking every time.
+            if (exact && seen == 0 && hop.via != null) {
+                world.forget(hop.via);
+            }
             return HopResult.NO_TRANSIT;
         }
 
@@ -624,7 +844,11 @@ public class Traveller {
         if (!clearIn(portal)) {
             lineUp(portal);
             if (!clearIn(portal)) {
-                status("Something is across the way into the " + portal.name());
+                Gob who = (gui.map == null) ? null : gui.map.player();
+                status("Something is across the way into the " + portal.name()
+                       + " — " + ((who == null) ? "?"
+                                  : Portals.across(gui, portal, who.rc))
+                       + "; portal gob " + portal.gobId + " at " + portal.pos);
                 return HopResult.NO_APPROACH;
             }
         }

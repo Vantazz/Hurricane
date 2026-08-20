@@ -23,7 +23,14 @@ public class RefillWaterContainers implements Runnable {
             Map.entry("gfx/invobjs/woodencup", 0.6F),
             Map.entry("gfx/invobjs/woodencup-full", 0.6F),
             Map.entry("gfx/invobjs/leafcup", 0.4F),
-            Map.entry("gfx/invobjs/leafcup-full", 0.4F)
+            Map.entry("gfx/invobjs/leafcup-full", 0.4F),
+            // The bucket, which was never in this table — so even once the
+            // hands were being searched, every bucket found there was thrown
+            // away again by shouldAddToContainers. Names and capacity taken
+            // from bots/WaterRefill, which already carries them, rather than
+            // guessed at here.
+            Map.entry("gfx/invobjs/bucket", 10.0F),
+            Map.entry("gfx/invobjs/small/bucket", 10.0F)
     );
     private GameUI gui;
 
@@ -170,25 +177,80 @@ public class RefillWaterContainers implements Runnable {
         return containers;
     }
 
+    /**
+     * Equipment slots worth looking in.
+     *
+     * 19 and 20 are the belt pouches, which is all this used to check. 6 and 7
+     * are the hands — and a bucket lives in a hand, which is exactly where this
+     * script kept walking past one. The numbers are the client's own, taken from
+     * the equip/unequip code rather than counted off the window.
+     */
     public Map<WItem, Integer> getEquiporyPouchContainers() {
-        WItem leftPouch = gui.getequipory().slots[19];
-        WItem rightPouch = gui.getequipory().slots[20];
         Map<WItem, Integer> containers = new HashMap<>();
-        if (leftPouch != null) {
-            String resName = leftPouch.item.res.get().name;
-            ItemInfo.Contents.Content content = getContent(leftPouch.item);
-            if (shouldAddToContainers(resName, content)) {
-                containers.put(leftPouch, 19);
-            }
-        }
-        if (rightPouch != null) {
-            String resName = rightPouch.item.res.get().name;
-            ItemInfo.Contents.Content content = getContent(rightPouch.item);
-            if (shouldAddToContainers(resName, content)) {
-                containers.put(rightPouch, 20);
+        Equipory eq = gui.getequipory();
+        if (eq == null) return containers;
+        // Every slot, not a chosen few.
+        //
+        // This looked at 19 and 20 because that is where a pouch goes, and a
+        // bucket goes in a hand — a different index entirely, so it was
+        // invisible however carefully its capacity was recorded. Naming the
+        // hand slots as well would fix today's bucket and leave the next
+        // surprise to be found the same way. Nothing about a slot NUMBER says
+        // whether the thing in it holds water; the capacity table already
+        // decides that, so every slot is worth asking about.
+        for (int slot = 0; slot < eq.slots.length; slot++) {
+            WItem w = eq.slots[slot];
+            if (w == null || w.item == null) continue;
+            try {
+                String resName = w.item.res.get().name;
+                ItemInfo.Contents.Content content = getContent(w.item);
+                if (shouldAddToContainers(resName, content)) containers.put(w, slot);
+            } catch (Loading ignored) {
+            } catch (RuntimeException ignored) {
             }
         }
         return containers;
+    }
+
+    /**
+     * The container already on the cursor, if it is one and it wants filling.
+     *
+     * A held item is not in any inventory, so every scan above walks straight
+     * past it — and picking a bucket up and running to the water is the most
+     * natural way there is to use this script.
+     *
+     * It also has to be dealt with FIRST, and not only for tidiness: nothing
+     * else can be taken to the cursor while something is on it, so a held
+     * bucket does not merely get skipped, it blocks every other refill behind
+     * it.
+     */
+    private WItem heldContainer() {
+        WItem w = gui.vhand;
+        if (w == null || w.item == null) return null;
+        try {
+            String resName = w.item.res.get().name;
+            return shouldAddToContainers(resName, getContent(w.item)) ? w : null;
+        } catch (Loading ignored) {
+            return null;
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Apply whatever is on the cursor to the water.
+     *
+     * The same two messages the three loops below were each carrying their own
+     * copy of — a bare spot and a gob are different message shapes, not the same
+     * one with a null in it, and a fourth hand-written copy is a fourth chance
+     * to get that wrong.
+     */
+    private void useOnWater(Coord2d lc, Gob gob) {
+        if (gob == null)
+            gui.map.wdgmsg("itemact", Coord.z, lc.floor(posres), 0);
+        else
+            gui.map.wdgmsg("itemact", Coord.z, gob.rc.floor(posres), 4, 0,
+                           (int) gob.id, gob.rc.floor(posres), 0, -1);
     }
 
     private ItemInfo.Contents.Content getContent(GItem item) {
@@ -214,6 +276,23 @@ public class RefillWaterContainers implements Runnable {
     private void refillContainers(Coord2d lc, Gob gob){
         Inventory belt = returnBelt();
         Equipory equipory = gui.getequipory();
+
+        // Whatever is already in hand, before anything else.
+        //
+        // No take and no drop: it is on the cursor, which is where the other
+        // refills spend a message getting their item to, and where this one
+        // should be left afterwards — the player put it there. Done first
+        // because a full cursor blocks every take that follows it.
+        WItem held = heldContainer();
+        if (held != null) {
+            try {
+                useOnWater(lc, gob);
+                Thread.sleep(40);
+            } catch (InterruptedException ignored) {
+                return;
+            }
+        }
+
         Map<WItem, Coord> inventoryItems = getInventoryContainers();
         for (Map.Entry<WItem, Coord> item : inventoryItems.entrySet()) {
             try {

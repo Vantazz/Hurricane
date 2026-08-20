@@ -52,6 +52,18 @@ public class MultiSelectList<T> extends Widget {
         return Collections.unmodifiableList(selectedValues);
     }
 
+    /** Tick these, untick everything else. For restoring a saved choice: a
+     *  list that cannot be set is a list whose selection dies with the window. */
+    public void select(Collection<T> values) {
+        selectedIndices.clear();
+        selectionAnchorIndex = -1;
+        if (values != null) {
+            for (int i = 0; i < items.size(); i++)
+                if (values.contains(items.get(i))) selectedIndices.add(i);
+        }
+        recomputeSelectedValues();
+    }
+
     @Override
     public void resize(Coord newSize) {
         super.resize(UI.scale(newSize));

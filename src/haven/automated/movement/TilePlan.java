@@ -60,6 +60,19 @@ public class TilePlan {
     public static TilePlan plan(MCache mc, Coord start, Coord goal, List<Hazard> hazards,
                                 PenaltyField penalties, boolean avoidWet, int budget,
                                 Set<Coord> walls) {
+        return plan(mc, start, goal, hazards, penalties, avoidWet, budget, walls, false);
+    }
+
+    /**
+     * @param afloat routing a boat, so water is the floor and land is the wall.
+     *               The coarse layer has to agree with the local one about
+     *               this: a global route drawn across a headland aims the local
+     *               window at ground the boat cannot enter, and the walk then
+     *               grinds against the shore reporting no way through.
+     */
+    public static TilePlan plan(MCache mc, Coord start, Coord goal, List<Hazard> hazards,
+                                PenaltyField penalties, boolean avoidWet, int budget,
+                                Set<Coord> walls, boolean afloat) {
         Map<Coord, Double> g = new HashMap<>();
         Map<Coord, Coord> parent = new HashMap<>();
         Map<Coord, Byte> pass = new HashMap<>();
@@ -95,15 +108,15 @@ public class TilePlan {
                     if (dx == 0 && dy == 0) continue;
                     Coord n = c.add(dx, dy);
                     if (closed.contains(n)) continue;
-                    if (!passable(mc, n, pass, avoidWet) || wall(walls, n)) continue;
+                    if (!passable(mc, n, pass, avoidWet, afloat) || wall(walls, n)) continue;
                     boolean diag = (dx != 0) && (dy != 0);
-                    if (diag && (!passable(mc, c.add(dx, 0), pass, avoidWet)
-                                 || !passable(mc, c.add(0, dy), pass, avoidWet)
+                    if (diag && (!passable(mc, c.add(dx, 0), pass, avoidWet, afloat)
+                                 || !passable(mc, c.add(0, dy), pass, avoidWet, afloat)
                                  || wall(walls, c.add(dx, 0)) || wall(walls, c.add(0, dy))))
                         continue;
 
                     double step = diag ? SQRT2 : 1.0;
-                    if (cliff(mc, c, n)) {
+                    if (!afloat && cliff(mc, c, n)) {
                         if (diag) continue;
                         step += cliffCost;
                     }
@@ -149,15 +162,15 @@ public class TilePlan {
         return (dx + dy) + ((SQRT2 - 2) * Math.min(dx, dy));
     }
 
-    private static boolean passable(MCache mc, Coord tc, Map<Coord, Byte> cache, boolean avoidWet) {
+    private static boolean passable(MCache mc, Coord tc, Map<Coord, Byte> cache,
+                                    boolean avoidWet, boolean afloat) {
         Byte v = cache.get(tc);
         if (v != null) return v != 0;
         boolean ok;
         try {
             int t = mc.gettile(tc);
             Resource res = mc.tilesetr(t);
-            ok = (res != null) && !Terrain.blocked(res.name)
-                && !(avoidWet && Terrain.wet(res.name));
+            ok = (res != null) && Terrain.passable(res.name, afloat, avoidWet);
         } catch (Loading l) {
             ok = false;
         } catch (RuntimeException e) {

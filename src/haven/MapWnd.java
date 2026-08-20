@@ -1020,6 +1020,7 @@ public class MapWnd extends Window implements Console.Directory {
 
     public static class MarkerObjs extends RenderTree.Node.Track1 implements TickList.TickNode, TickList.Ticking {
 	public static final Indir<Resource> flag = Resource.local().load("gfx/hud/mmap/markobj");
+	private static boolean warnedmarkobj = false;
 	public final MapWnd mm;
 	private final Map<PMarker, Pair<Gob, RenderTree.Slot>> dcurrent = new HashMap<>();
 	private Collection<PMarker> acurrent = Collections.emptyList();
@@ -1072,11 +1073,34 @@ public class MapWnd extends Window implements Console.Directory {
 		Collection<PMarker> old = new HashSet<>(dcurrent.keySet());
 		for(PMarker m : acurrent) {
 		    if(!dcurrent.containsKey(m)) {
-			Gob mob = new Gob(mm.ui.sess.glob, Coord2d.of(m.tc.sub(curloc.tc)).add(0.5, 0.5).mul(tilesz));
-			MessageBuf sdt = new MessageBuf();
-			sdt.addcolor(m.color);
-			mob.setattr(new ResDrawable(mob, flag, new MessageBuf(sdt.fin())));
-			dcurrent.put(m, Pair.of(mob, slot.add(mob.placed)));
+			try {
+			    Gob mob = new Gob(mm.ui.sess.glob, Coord2d.of(m.tc.sub(curloc.tc)).add(0.5, 0.5).mul(tilesz));
+			    MessageBuf sdt = new MessageBuf();
+			    sdt.addcolor(m.color);
+			    mob.setattr(new ResDrawable(mob, flag, new MessageBuf(sdt.fin())));
+			    dcurrent.put(m, Pair.of(mob, slot.add(mob.placed)));
+			} catch(Loading l) {
+			    throw(l);
+			} catch(RuntimeException e) {
+			    /* A marker whose graphic cannot be loaded must not be
+			     * able to stop the client.
+			     *
+			     * This caught Loading only, so a MISSING resource —
+			     * NoSuchResourceException, which is not Loading — went
+			     * straight out of the tick and killed the UI thread.
+			     * The marker is saved in the map file, so it was
+			     * recreated on the next login and killed that one too:
+			     * one placed marker and the character can never be
+			     * played again.
+			     *
+			     * Skipped instead, once, and said out loud. Every
+			     * other marker still draws. */
+			    if(!warnedmarkobj) {
+				warnedmarkobj = true;
+				new Warning(e, "could not draw a map marker; skipping it").issue();
+			    }
+			    continue;
+			}
 		    }
 		    old.remove(m);
 		}

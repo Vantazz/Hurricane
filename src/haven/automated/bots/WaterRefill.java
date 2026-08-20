@@ -347,13 +347,26 @@ public class WaterRefill {
     // ── Containers ────────────────────────────────────────────────────────────
 
     /** Known water containers and how much they hold when full. */
-    private static final Map<String, Float> CAPACITY = Map.of(
-        "gfx/invobjs/waterskin", 3.0f,
-        "gfx/invobjs/small/waterskin", 3.0f,
-        "gfx/invobjs/waterflask", 2.0f,
-        "gfx/invobjs/small/waterflask", 2.0f,
-        "gfx/invobjs/glassjug", 5.0f,
-        "gfx/invobjs/small/glassjug", 5.0f);
+    /**
+     * What holds water, and how much of it.
+     *
+     * Waterskins are a mid-game item, and a list that stops at them leaves the
+     * facility useless before and after that window. The capacity is what
+     * decides "is it already full", and an item missing from this map is not
+     * merely unfilled — it is invisible to the whole script.
+     */
+    private static final Map<String, Float> CAPACITY = new java.util.HashMap<String, Float>() {{
+        put("gfx/invobjs/waterskin", 3.0f);
+        put("gfx/invobjs/small/waterskin", 3.0f);
+        put("gfx/invobjs/waterflask", 2.0f);
+        put("gfx/invobjs/small/waterflask", 2.0f);
+        put("gfx/invobjs/glassjug", 5.0f);
+        put("gfx/invobjs/small/glassjug", 5.0f);
+        put("gfx/invobjs/bucket", 10.0f);
+        put("gfx/invobjs/small/bucket", 10.0f);
+        put("gfx/invobjs/birchbark-kuksa", 1.0f);
+        put("gfx/invobjs/small/birchbark-kuksa", 1.0f);
+    }};
 
     /**
      * One fillable container, remembered together with WHERE IT CAME FROM.
@@ -396,10 +409,18 @@ public class WaterRefill {
                 if (inv != null) collect(inv, out);
             }
         }
-        // Equipped pouches address their slots by index, not by grid position.
+        // Every equipment slot, not just the two pouch ones.
+        //
+        // Equipped items address their slots by index rather than by grid
+        // position, and this looked at 19 and 20 because those are where a
+        // pouch goes. A bucket is carried in the hands, which is a different
+        // index entirely — so a bucket in hand was invisible to the whole
+        // script, however carefully its capacity was recorded. Nothing about a
+        // slot number says whether the thing in it holds water; wants() decides
+        // that, so every slot is worth asking about.
         Equipory eq = gui.getequipory();
         if (eq != null) {
-            for (int slot : new int[] {19, 20}) {
+            for (int slot = 0; slot < eq.slots.length; slot++) {
                 try {
                     WItem wi = eq.slots[slot];
                     if (wi != null && wants(wi)) out.add(new Slot(wi, eq, slot));
@@ -421,6 +442,10 @@ public class WaterRefill {
     }
 
     /** A known container that isn't already full of water. */
+    /** Liquids turned down, so each is only reported once. */
+    private static final java.util.Set<String> refused =
+        java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     private static boolean wants(WItem wi) {
         try {
             String rn = wi.item.res.get().name;
@@ -432,7 +457,26 @@ public class WaterRefill {
                     content = ((ItemInfo.Contents) info).content;
             }
             if (content == null) return true;                    // bone dry
-            return (content.count != cap) && "Water".equals(content.name);
+            // Held to an EXACT "Water" before, and that is why a part-full
+            // bucket was skipped while every other container worked: empty is
+            // handled by the line above, so the string only ever gets tested on
+            // something that already has liquid in it, and a bucket does not
+            // call its contents exactly that. The failure is invisible — the
+            // bucket is simply never offered for filling.
+            //
+            // Contains, not equals, and case-insensitively. What is actually in
+            // there is printed the first time something is turned down, so a
+            // liquid this does not recognise names itself instead of being
+            // silently ignored.
+            String what = (content.name == null) ? "" : content.name;
+            if (!what.toLowerCase().contains("water")) {
+                if (refused.add(what))
+                    System.err.println("WaterRefill: not filling a "
+                                       + rn.substring(rn.lastIndexOf(0x2f) + 1) + " holding \"" + what
+                                       + "\" — add it if that is water.");
+                return false;
+            }
+            return content.count < cap;
         } catch (Loading l) {
             return false;
         } catch (RuntimeException e) {
@@ -483,10 +527,35 @@ public class WaterRefill {
      * - with a beltful of skins that turned half a second of work into several.
      * The approach logic is what needed fixing; this loop did not.
      */
+    private boolean waitFor(java.util.function.BooleanSupplier c, long ms)
+            throws InterruptedException {
+        long by = System.currentTimeMillis() + ms;
+        while (System.currentTimeMillis() < by) {
+            if (c.getAsBoolean()) return true;
+            Thread.sleep(20);
+        }
+        return c.getAsBoolean();
+    }
+
     private void fillOne(Source s, Slot slot, int modflags) throws InterruptedException {
         try {
+            // Wait for the cursor to actually hold it.
+            //
+            // This slept five milliseconds and then acted. The take is a round
+            // trip: at five milliseconds the cursor is still empty, so the
+            // itemact reaches a server that sees an empty hand and does nothing
+            // at all — silently, as every wrong message here does. The vessel
+            // goes straight back forty milliseconds later, so the whole failed
+            // exchange takes a twentieth of a second and looks, on screen, like
+            // the bucket was never picked up.
+            //
+            // The same race as the firebrand in GrubStocker, and the same fix:
+            // wait on the condition, never on a guess at the round trip.
             slot.item.item.wdgmsg("take", Coord.z);
-            Thread.sleep(5);
+            if (!waitFor(() -> gui.vhand != null, 3_000)) {
+                status("A vessel never reached the cursor — the take did not take.");
+                return;
+            }
 
             if (s.barrel != null) {
                 // Format taken from MapView.iteminteract, which is what a real
@@ -500,10 +569,15 @@ public class WaterRefill {
                 Coord2d at = (me != null) ? me.rc : s.pos;
                 gui.map.wdgmsg("itemact", Coord.z, at.floor(posres), 0);
             }
-            Thread.sleep(40);
+            // And let the fill happen before taking it away again. Confirmed
+            // by the cursor emptying where the game does that for us, with a
+            // bounded fallback where it does not.
+            waitFor(() -> gui.vhand == null, 1_500);
 
-            slot.putBack();
-            Thread.sleep(5);
+            if (gui.vhand != null) {
+                slot.putBack();
+                waitFor(() -> gui.vhand == null, 2_000);
+            }
         } catch (RuntimeException ignored) {
         }
     }

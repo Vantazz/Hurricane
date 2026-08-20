@@ -73,7 +73,29 @@ public class ISBox extends Widget implements DTarget {
 	}
     }
 
+    /** What is stacked here, as a resource name, or null while it loads. */
+    public String stackName() {
+        try {
+            Resource r = res.get();
+            return (r == null) ? null : r.name;
+        } catch (Loading l) {
+            return null;
+        }
+    }
+
+    /** How many are in the pile. */
+    public int count() { return rem; }
+
+    /** How many it would hold. */
+    public int capacity() { return av; }
+
     private void setlabel(int rem, int av, int bi) {
+        // Kept in step with the label rather than only with the constructor:
+        // "chnum" arrives every time the pile changes and used to update only
+        // the drawn text, so anything reading the fields saw the count the pile
+        // had when it was first opened.
+        this.rem = rem;
+        this.av = av;
 	if(bi < 0)
 	    label = lf.renderf("%d/%d", rem, av);
 	else

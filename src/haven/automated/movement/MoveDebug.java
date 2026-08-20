@@ -29,6 +29,40 @@ public class MoveDebug {
     /** Off unless someone asks for it; drawing costs nothing when empty. */
     public static volatile boolean enabled = false;
 
+    /**
+     * The player's switch, and the one that wins.
+     *
+     * {@link #enabled} is the wrong thing for a person to reach for, because it
+     * is not really a setting: {@code Steersman.reset} turns it on at the start
+     * of every single walk, on the entirely reasonable grounds that when a bot
+     * is being debugged there is no case where seeing the route is unwanted.
+     * That reasoning stops holding the moment the walker is something a person
+     * drives — Walk Here paints the whole obstacle field red and yellow on the
+     * way to the shop, and nothing anywhere can turn it off again.
+     *
+     * So rather than argue with the walker about it, there are two switches with
+     * two different meanings. {@code enabled} stays what it was: whether anybody
+     * has anything to show. This is whether the player wants to look at it, and
+     * it is checked second, so a bot may ask as loudly as it likes and the
+     * answer is still no.
+     *
+     * Remembered between sessions, because "I turned that off" should only need
+     * saying once.
+     */
+    private static final String PREF = "moveDebugOverlay";
+    private static volatile boolean shown = haven.Utils.getprefb(PREF, false);
+    /* Note: this now governs ONLY the red obstacle outlines and the yellow
+     * cliff lines — the routing-debug layer. The planned route, the current
+     * aim and the load markers draw whenever a walk is running, because they
+     * are what the walker is doing rather than a diagnostic about geometry. */
+
+    public static boolean shown() { return shown; }
+
+    public static void shown(boolean v) {
+        shown = v;
+        haven.Utils.setprefb(PREF, v);
+    }
+
     /** The whole planned route for the character, corner to corner. */
     private static volatile List<Coord2d> legs = new ArrayList<>();
     /** Where the character is being told to go right now. */
@@ -91,6 +125,49 @@ public class MoveDebug {
     }
 
     /**
+     * Ground already spoken for: where each thing is GOING to end up.
+     *
+     * Drawn at the footprint it will occupy when it gets there, not where it is
+     * now. A plan made of coordinates is a plan nobody can check — every
+     * complaint about it ("not in the corner", "not touching", "the cart is on
+     * the third one") is a claim about shapes, and answering those from a list
+     * of numbers is guesswork on both sides. Drawn, the plan is either against
+     * the edge or it is not.
+     *
+     * Kept separate from the solid set because these are not obstacles yet.
+     * Confusing the two is how a planner comes to route around its own
+     * intentions.
+     */
+    public static void reserved(List<double[][]> polys) {
+        booked = (polys == null) ? new ArrayList<>() : new ArrayList<>(polys);
+    }
+
+    private static volatile List<double[][]> booked = new ArrayList<>();
+
+    /**
+     * Where the dangerous things are, and how much room they are being given.
+     *
+     * Drawn because avoidance is the one behaviour whose failures are invisible
+     * from outside: a bot that carries on working looks identical whether it has
+     * decided the animal is far enough away or has not noticed it at all. Two
+     * rings — the ground no route may cross, and the wider one that stops work —
+     * make both of those something you can see.
+     */
+    public static void hazards(java.util.List<Hazard> hz) {
+        List<double[]> out = new ArrayList<>();
+        if (hz != null) {
+            for (Hazard z : hz) {
+                Coord2d c = z.centre();
+                if (c == null) continue;
+                out.add(new double[]{c.x, c.y, z.hardRadius(), z.softRadius()});
+            }
+        }
+        rings = out;
+    }
+
+    private static volatile List<double[]> rings = new ArrayList<>();
+
+    /**
      * Wall clock to the millisecond, and the gap since the last line.
      *
      * The client stamps chat to the minute, which is no use for finding out
@@ -109,6 +186,12 @@ public class MoveDebug {
     private static long lastStamp = 0;
 
     public static void clear() {
+        rings = new ArrayList<>();
+        // Not the reservations. Everything else here is per-walk scratch, wiped
+        // when a walk restarts — but a plan outlives the walks that carry it
+        // out, and clearing it on the first step means it is on screen for
+        // exactly as long as nothing is happening. Which is the opposite of
+        // useful: the whole point is to watch the execution against it.
         legs = new ArrayList<>();
         seen = new ArrayList<>();
         walk = new ArrayList<>();
@@ -121,17 +204,27 @@ public class MoveDebug {
     private static final Color SOLID = new Color(255, 60, 60, 170);
     private static final Color WALK = new Color(230, 230, 255, 220);
     private static final Color CLIFF = new Color(255, 255, 0, 230);
+    private static final Color HARD = new Color(255, 40, 40, 230);
+    private static final Color SOFT = new Color(255, 160, 40, 150);
+    private static final Color BOOKED = new Color(255, 40, 40, 255);
 
     public static void draw(GOut g, MapView mv) {
+        // The route always draws; only the hitboxes are optional.
+        //
+        // `shown` was gating the whole of this, which threw away the route
+        // line, the aim and the load markers along with the red outlines it
+        // was asked to remove. Those are different things: the route is the
+        // walker saying where it intends to go, and it was here long before
+        // the obstacle outlines were bolted on to work out why routing was
+        // failing.
         if (!enabled) return;
         try {
             List<Coord2d> route = legs;
             Coord2d a = aim, lf = loadAt, lt = loadTo;
 
-            // What the planner thinks is solid, underneath everything else.
-            // Compare against the hitbox overlay: anything the overlay draws and
-            // this does not is geometry the planner is blind to.
-            for (Obstacles.Poly p : seen) {
+            // The red outlines — off unless asked for. This is the layer that
+            // exists to debug routing, not to watch a bot walk.
+            if (shown) for (Obstacles.Poly p : seen) {
                 int n = p.xs.length;
                 Coord first = null, prev = null;
                 for (int i = 0; i < n; i++) {
@@ -145,12 +238,34 @@ public class MoveDebug {
                     line(g, prev, first, SOLID, 1);
             }
 
+            // Where things are going, over the top of what is already there.
+            for (double[][] p : booked) {
+                double[] xs = p[0], ys = p[1];
+                Coord first = null, prev = null;
+                for (int i = 0; i < xs.length; i++) {
+                    Coord s = scr(mv, new Coord2d(xs[i], ys[i]));
+                    if (s == null) { prev = null; continue; }
+                    if (first == null) first = s;
+                    if (prev != null) line(g, prev, s, BOOKED, 2);
+                    prev = s;
+                }
+                if (first != null && prev != null && prev != first)
+                    line(g, prev, first, BOOKED, 2);
+            }
+
+            // The keep-out around everything that can hurt us.
+            for (double[] r : rings) {
+                ring(g, mv, r[0], r[1], r[2], HARD);
+                ring(g, mv, r[0], r[1], r[3], SOFT);
+            }
+
             // Every cliff tile the planner believes in, around the player.
             //
             // Drawn so it can be held against the client's own cliff highlight:
             // if a red face has no yellow line on it, the planner cannot see
             // that cliff, and no amount of tuning the router will help.
-            cliffs(g, mv);
+            // Yellow cliff lines: the other half of the routing overlay.
+            if (shown) cliffs(g, mv);
 
             // The whole plan first, so the current step draws on top of it.
             Coord prev = null;
@@ -214,9 +329,49 @@ public class MoveDebug {
         if (a != null && b != null) line(g, a, b, CLIFF, 2);
     }
 
+    /**
+     * A world point on screen, at the height of the GROUND under it.
+     *
+     * {@code MapView.screenxf(Coord2d)} fills in the z from {@code getcc()} —
+     * the height under the CHARACTER — and uses it for whatever point it is
+     * given. Every outline in this overlay was therefore drawn on a flat sheet
+     * at the player's own elevation, so the whole field floated up and down as
+     * they walked a slope, sliding off the objects it is supposed to be
+     * describing. The client's own hitbox display looks right precisely because
+     * it does not do this.
+     *
+     * The map knows the height at any point; asking per point costs a lookup
+     * and makes the outlines sit on the ground where the objects are.
+     */
     private static Coord scr(MapView mv, Coord2d wc) {
-        Coord3f p = mv.screenxf(wc);
-        return (p == null) ? null : new Coord((int) p.x, (int) p.y);
+        try {
+            float z = (float) mv.glob.map.getcz(wc.x, wc.y);
+            Coord3f p = mv.screenxf(new Coord3f((float) wc.x, (float) wc.y, z));
+            return (p == null) ? null : new Coord((int) p.x, (int) p.y);
+        } catch (haven.Loading l) {
+            // Height not streamed yet: skip the point rather than drawing it at
+            // the wrong elevation.
+            return null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** One hazard ring, as a closed polygon on the ground. */
+    private static void ring(GOut g, MapView mv, double cx, double cy,
+                             double r, Color col) {
+        if (r <= 0) return;
+        Coord first = null, prev = null;
+        for (int i = 0; i <= 24; i++) {
+            double a = i * 2 * Math.PI / 24;
+            Coord s = scr(mv, new Coord2d(cx + (Math.cos(a) * r),
+                                          cy + (Math.sin(a) * r)));
+            if (s == null) { prev = null; continue; }
+            if (first == null) first = s;
+            if (prev != null) line(g, prev, s, col, 2);
+            prev = s;
+        }
+        if (first != null && prev != null && prev != first) line(g, prev, first, col, 2);
     }
 
     private static void line(GOut g, Coord a, Coord b, Color c, int w) {

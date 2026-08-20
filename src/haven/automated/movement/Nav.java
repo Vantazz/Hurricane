@@ -78,6 +78,21 @@ public class Nav {
     private Coord2d originW = Coord2d.z;
 
     private final boolean[] raw;    // physical obstacles at their true extent
+    /**
+     * Objects only, without the terrain.
+     *
+     * Kept apart because the two are not charged the same body. Afloat, the
+     * character walks at their own width as far as the GROUND is concerned —
+     * the boat rides up onto the shore quite happily — but the hull still
+     * collides with a tree standing on that shore. One radius cannot say both,
+     * and using either alone is wrong in a way that stalls: the small one picks
+     * landings the hull cannot reach, the large one fences off every shoreline.
+     */
+    private final boolean[] rawObs;
+    /** Chamfer distance to the nearest OBJECT, for the hull's own clearance. */
+    private final float[] clrObs;
+    /** Where the window was centred, which is where the character is. */
+    private Coord2d centreW = Coord2d.z;
     private final boolean[] blocked;// raw, grown by the player radius, plus hazards
     private final float[] haz;      // hazard cost
     private final float[] pen;      // progress-penalty cost
@@ -105,6 +120,8 @@ public class Nav {
         this.cellsAcross = tilesAcross * CELLS_PER_TILE;
         this.ncells = cellsAcross * cellsAcross;
         raw = new boolean[ncells];
+        rawObs = new boolean[ncells];
+        clrObs = new float[ncells];
         blocked = new boolean[ncells];
         haz = new float[ncells];
         pen = new float[ncells];
@@ -207,11 +224,13 @@ public class Nav {
                         List<Hazard> hazards, PenaltyField penalties, boolean avoidWet,
                         MoveProfile profile) {
         this.profile = (profile == null) ? MoveProfile.ON_FOOT : profile;
+        this.centreW = centre;
         Coord pt = centre.floor(MCache.tilesz);
         tileUl = pt.sub(radiusTiles, radiusTiles);
         originW = new Coord2d(tileUl.x * MCache.tilesz.x, tileUl.y * MCache.tilesz.y);
 
         Arrays.fill(raw, false);
+        Arrays.fill(rawObs, false);
         Arrays.fill(blocked, false);
         Arrays.fill(haz, 0f);
         Arrays.fill(pen, 0f);
@@ -260,7 +279,13 @@ public class Nav {
             for (int x = cellsAcross - 1; x >= 0; x--) {
                 int i = idx(x, y);
                 float d = clr[i];
-                if (d == 0f) { clrCost[i] = 0f; blocked[i] = true; continue; }
+                if (d == 0f) {
+                    clrCost[i] = 0f;
+                    // Same rule for the ground: standing on it proves it is not
+                    // what is holding us.
+                    if (!atUs(x, y, profile.radius)) blocked[i] = true;
+                    continue;
+                }
                 if (x < cellsAcross - 1) d = Math.min(d, clr[i + 1] + D1);
                 if (y < cellsAcross - 1) d = Math.min(d, clr[i + cellsAcross] + D1);
                 if (x < cellsAcross - 1 && y < cellsAcross - 1) d = Math.min(d, clr[i + cellsAcross + 1] + D2);
@@ -269,7 +294,15 @@ public class Nav {
                 clr[i] = d;
                 // Configuration space: anything the body couldn't fit into is a
                 // wall, so the planner may treat the character as a point.
-                if (d < body) {
+                //
+                // Except the ground we are standing on. A hearth teleport puts
+                // the character INSIDE the hearth fire's own hitbox, and a
+                // minehole or a doorway can do the same — so every cell within
+                // reach of the escape search is blocked, and the walker reports
+                // being enclosed while standing somewhere it plainly just
+                // arrived. We are demonstrably in this cell; it cannot be the
+                // thing preventing us from leaving it.
+                if (d < body && !atUs(x, y, profile.radius)) {
                     blocked[i] = true;
                     clrCost[i] = 0f;
                     continue;
@@ -284,6 +317,85 @@ public class Nav {
                 }
             }
         }
+        hullClearance();
+    }
+
+    /**
+     * The hull's own clearance from OBJECTS, which is a different body.
+     *
+     * Afloat the character is charged their own width against the ground — a
+     * boat rides up onto the shore and the walker must be allowed to plan that —
+     * but the hull is still a large solid thing as far as a tree on that shore
+     * is concerned. Charging the boat's width against the terrain fences off
+     * every shoreline; charging the character's width against the objects picks
+     * spots the hull cannot physically reach and then stalls bumping into them.
+     *
+     * Two passes over two masks, then. Nothing changes on foot, where the two
+     * radii are the same number and this pass can only block what the first one
+     * already blocked.
+     */
+    private void hullClearance() {
+        double hull = profile.obstacleRadius;
+        if (hull <= profile.radius) return;             // on foot: nothing to add
+        float body = (float) (hull / CELL);
+        float cap = body + 1f;
+        for (int i = 0; i < ncells; i++)
+            clrObs[i] = rawObs[i] ? 0f : cap;
+
+        final float D1 = 1f, D2 = 1.4142f;
+        for (int y = 0; y < cellsAcross; y++) {
+            for (int x = 0; x < cellsAcross; x++) {
+                int i = idx(x, y);
+                float d = clrObs[i];
+                if (d == 0f) continue;
+                if (x > 0) d = Math.min(d, clrObs[i - 1] + D1);
+                if (y > 0) d = Math.min(d, clrObs[i - cellsAcross] + D1);
+                if (x > 0 && y > 0) d = Math.min(d, clrObs[i - cellsAcross - 1] + D2);
+                if (x < cellsAcross - 1 && y > 0) d = Math.min(d, clrObs[i - cellsAcross + 1] + D2);
+                clrObs[i] = Math.min(d, cap);
+            }
+        }
+        for (int y = cellsAcross - 1; y >= 0; y--) {
+            for (int x = cellsAcross - 1; x >= 0; x--) {
+                int i = idx(x, y);
+                float d = clrObs[i];
+                if (d > 0f) {
+                    if (x < cellsAcross - 1) d = Math.min(d, clrObs[i + 1] + D1);
+                    if (y < cellsAcross - 1) d = Math.min(d, clrObs[i + cellsAcross] + D1);
+                    if (x < cellsAcross - 1 && y < cellsAcross - 1)
+                        d = Math.min(d, clrObs[i + cellsAcross + 1] + D2);
+                    if (x > 0 && y < cellsAcross - 1)
+                        d = Math.min(d, clrObs[i + cellsAcross - 1] + D2);
+                    d = Math.min(d, cap);
+                    clrObs[i] = d;
+                }
+                // Except where we already are.
+                //
+                // Something overlapping us cannot be the thing preventing us
+                // from moving — we are demonstrably in it. Without this
+                // exemption a hull sitting on any object at all (its own cargo,
+                // whatever the shore has drifted against it) blocks its own
+                // start cell and every cell the escape search can reach, and
+                // the walker reports being enclosed while floating in the open.
+                // The terrain pass has never had this problem because terrain
+                // cannot be somewhere we are standing.
+                if (d < body && !atUs(x, y, hull)) blocked[i] = true;
+            }
+        }
+    }
+
+    /** Is this cell inside the body we already occupy? */
+    private boolean atUs(int x, int y, double within) {
+        double wx = originW.x + ((x + 0.5) * CELL);
+        double wy = originW.y + ((y + 0.5) * CELL);
+        return Math.hypot(wx - centreW.x, wy - centreW.y) <= within;
+    }
+
+    /** How much room there is from OBJECTS at a point — the figure a hull cares
+     *  about, as opposed to {@link #clearanceAt}, which counts the terrain too. */
+    public double objectClearanceAt(Coord2d w) {
+        int i = cellAt(w);
+        return (i < 0) ? 0 : clrObs[i] * CELL;
     }
 
     /** Tile passability and the height data cliff edges are derived from. */
@@ -297,8 +409,13 @@ public class Nav {
                 try {
                     int t = mc.gettile(tc);
                     Resource res = mc.tilesetr(t);
-                    blk = (res == null) || Terrain.blocked(res.name)
-                        || (avoidWet && Terrain.wet(res.name));
+                    // Afloat the rules invert — water is the floor and land is
+                    // the wall — so both readings go through one question
+                    // rather than a conditional here and a different one in
+                    // the global planner. On foot this is the same test it has
+                    // always been.
+                    blk = (res == null)
+                        || !Terrain.passable(res.name, profile.afloat, avoidWet);
                     z = (float) mc.getfz(tc);
                     Tiler tl = mc.tiler(t);
                     if (tl instanceof haven.resutil.Ridges.RidgeTile)
@@ -423,6 +540,9 @@ public class Nav {
             } catch (Loading l) {
                 continue;
             }
+            // Solid to a person is not solid to a hull. The profile knows which
+            // we are; the geometry cannot.
+            if (!profile.solid(rn)) continue;
             // Gob populates the box cache itself once its resource settles
             // (Gob.updateHitboxes -> HitBoxes.addHitBox). Don't force it here:
             // the uncached paths hit SQLite, and doing that on the walking
@@ -431,11 +551,22 @@ public class Nav {
             HitBoxes.CollisionBoxSecondary[] boxes = HitBoxes.collisionBoxMap.get(rn);
             if (boxes == null) continue;
             Boolean live = liveHitable(gob, rn);
-            boolean force = !anyHitable(boxes) && solidWhenNothingIs(rn);
+            // Force-solid is for RIGS only.
+            //
+            // A gob whose only collision layer is a non-hitable one is usually
+            // a footprint — where a thing may not be BUILT — rather than a
+            // wall. Forcing those solid was added so a cart would go round a
+            // hearth fire, and it does; the cost is that it also fences a
+            // person off from something they can run straight through, which is
+            // how a hearth teleport ended with the walker reporting enclosed.
+            //
+            // Whether it is in the way is a question about the body, not about
+            // the resource: on foot, no; towing or riding, yes.
+            boolean force = !anyHitable(boxes) && solidWhenNothingIs(rn) && profile.rig;
             for (HitBoxes.CollisionBoxSecondary box : boxes) {
                 boolean hit = (live != null) ? live : (box.hitAble || force);
                 if (!hit || box.coords == null || box.coords.length < 2) continue;
-                stampShape(gc, gob.a, box.coords);
+                stampShape(gc, gob.a, box.coords, true);
             }
         }
     }
@@ -536,7 +667,7 @@ public class Nav {
         return pts;
     }
 
-    private void stampShape(Coord2d gc, double angle, Coord2d[] pts) {
+    private void stampShape(Coord2d gc, double angle, Coord2d[] pts, boolean objects) {
         double cos = Math.cos(angle), sin = Math.sin(angle);
         Coord2d[] shape = shapeOf(pts);
         if (shape == null) return;
@@ -554,13 +685,48 @@ public class Nav {
             bbMaxX = Math.max(bbMaxX, qx[i]); bbMaxY = Math.max(bbMaxY, qy[i]);
         }
 
+        // An obstacle we are standing INSIDE is not stamped at all.
+        //
+        // A hearth teleport lands the character in the middle of the hearth
+        // fire's own footprint, and a minehole or a doorway can do the same.
+        // Exempting the single cell under our feet is not enough: the shape is
+        // wider than one cell, so every neighbour is blocked too and the router
+        // has nowhere to go — the walker reports being enclosed while standing
+        // somewhere it has just arrived, with zero clearance in every direction.
+        //
+        // Whatever we are inside is demonstrably not stopping us being there,
+        // so it cannot be what stops us leaving. Dropping the whole shape gives
+        // a way out; putting it back costs nothing, because the moment we step
+        // clear of it the test stops passing and it is solid again.
+        if (inPoly(qx, qy, centreW.x, centreW.y)) return;
+
+        // An obstacle we are standing INSIDE is not stamped at all.
+        //
+        // A hearth teleport lands the character within the hearth fire's own
+        // outline, and a minehole or a doorway can do the same. Exempting the
+        // single cell under our feet does not help: the outline covers whatever
+        // it covers, so the neighbours are blocked too and the router has
+        // nowhere to go — the walker reports being enclosed while standing
+        // somewhere it has just arrived, with zero clearance in every direction.
+        //
+        // Tested against the polygon itself rather than against any assumption
+        // about its size or shape. Whatever we are inside is demonstrably not
+        // stopping us being there, so it cannot be what stops us leaving.
+        // Dropping the whole shape gives a way out, and putting it back costs
+        // nothing: the moment we step clear the test stops passing and it is
+        // solid again.
+        if (inPoly(qx, qy, centreW.x, centreW.y)) return;
+
         int x0 = Math.max(0, cx(bbMinX)), x1 = Math.min(cellsAcross - 1, cx(bbMaxX));
         int y0 = Math.max(0, cy(bbMinY)), y1 = Math.min(cellsAcross - 1, cy(bbMaxY));
         for (int b = y0; b <= y1; b++) {
             double wy = originW.y + ((b + 0.5) * CELL);
             for (int a = x0; a <= x1; a++) {
                 double wx = originW.x + ((a + 0.5) * CELL);
-                if (inPoly(qx, qy, wx, wy)) raw[idx(a, b)] = true;
+                if (inPoly(qx, qy, wx, wy)) {
+                    raw[idx(a, b)] = true;
+                    if (objects) rawObs[idx(a, b)] = true;
+                }
             }
         }
     }
@@ -709,6 +875,50 @@ public class Nav {
      * obstacle or a hazard ring is normal (an animal walks onto you); the old
      * pathfinder gave up here, so recovery had to be written by hand upstream.
      */
+    /**
+     * The nearest standable cell to {@code from} that can be reached from
+     * {@code start} — our side of whatever is in the way.
+     *
+     * {@link #nearestFree} rings outward and takes the first unblocked cell it
+     * meets, wherever it happens to be. When the point being aimed at sits
+     * inside an object — the middle of an area marked for the cupboards in it,
+     * say — the first free cell in that scan is very often the one BEHIND the
+     * object. A* is then asked for a route into a pocket on the far side, finds
+     * none, and the walker reports no way through while standing a couple of
+     * tiles away with a clear approach to the near face.
+     *
+     * So candidates are also required to be on this side of it. The check costs
+     * nothing in the ordinary case, where the first candidate is reachable and
+     * this returns exactly what {@link #nearestFree} would have.
+     *
+     * @return -1 if nothing near it is reachable, leaving the caller to fall
+     *         back rather than pretending.
+     */
+    public int nearestFreeFrom(int start, int from, int maxRadiusCells) {
+        if (from < 0 || start < 0) return -1;
+        if (!blocked[from] && !sealedBetween(start, from)) return from;
+        int sx = from % cellsAcross, sy = from / cellsAcross;
+        int tried = 0;
+        for (int r = 1; r <= maxRadiusCells; r++) {
+            for (int dy = -r; dy <= r; dy++) {
+                for (int dx = -r; dx <= r; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dy)) != r) continue;
+                    int a = sx + dx, b = sy + dy;
+                    if (!inside(a, b)) continue;
+                    int i = idx(a, b);
+                    if (blocked[i]) continue;
+                    if (++tried > REACH_PROBES) return -1;   // bounded, not exhaustive
+                    if (sealedBetween(start, i)) continue;
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    /** How many candidate goals are worth flood-testing before giving up. */
+    private static final int REACH_PROBES = 24;
+
     public int nearestFree(int from, int maxRadiusCells) {
         if (from < 0) return -1;
         if (!blocked[from]) return from;

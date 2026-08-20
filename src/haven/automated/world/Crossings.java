@@ -224,8 +224,23 @@ public class Crossings {
     public static final class Plan {
         public final List<Hop> hops;
         public final double cost;       // in tiles, surface-equivalent
+        /**
+         * Every doorway that could have ended this route, with what each was
+         * costed at — the one taken and the ones passed over.
+         *
+         * The route messages said which doorway was chosen and never why, so a
+         * choice that looked absurd from outside could only be argued with by
+         * guessing at the cost model. Two hundred tiles in the wrong direction
+         * is a decision, and a decision that cannot be read is one nobody can
+         * correct.
+         */
+        public final String why;
 
-        Plan(List<Hop> hops, double cost) { this.hops = hops; this.cost = cost; }
+        Plan(List<Hop> hops, double cost) { this(hops, cost, ""); }
+
+        Plan(List<Hop> hops, double cost, String why) {
+            this.hops = hops; this.cost = cost; this.why = why;
+        }
     }
 
     /** Segment tile coordinate of an endpoint, or null if its grid is unmapped. */
@@ -365,15 +380,59 @@ public class Crossings {
      * ground would stop the bot going anywhere new.
      */
     public synchronized boolean connected(long gridA, long gridB) {
-        if (gridA == gridB) return true;
-        if (!region.containsKey(gridA) || !region.containsKey(gridB)) return true;
-        return root(gridA) == root(gridB);
+        return linkage(gridA, gridB) != Link.SEPARATE;
     }
+
+    /**
+     * What is actually known about whether two grids join up.
+     *
+     * <b>Three answers, not two.</b> Collapsing "never walked it" into "yes" is
+     * what sent the bot across the map, and it is worth spelling out because the
+     * two-valued version reads as the cautious choice:
+     *
+     * A cave mouth nobody has been through has no region record, so it answered
+     * <i>connected</i> — and its leg from the exit to the target was then priced
+     * as a straight line, through however much solid rock lies between. The
+     * mouth by the player's own door, walked a hundred times, <em>has</em>
+     * records; the moment those put its exit in a different region from the
+     * target it was charged {@link #disconnectedCost} and never chosen again.
+     *
+     * So the planner preferred an unexplored doorway two hundred tiles away over
+     * the proven one underfoot, every single time, and it survived a restart
+     * because the region data is on disk. The straight line is not a fact about
+     * an unexplored cave, it is the absence of one, and pricing an absence at
+     * zero makes ignorance the cheapest thing in the graph.
+     *
+     * Priced as a guess instead: dear enough that anything proven wins, cheap
+     * enough that somewhere new is still tried when there is no proven route.
+     */
+    public enum Link { PROVEN, UNKNOWN, SEPARATE }
+
+    public synchronized Link linkage(long gridA, long gridB) {
+        if (gridA == gridB) return Link.PROVEN;
+        if (!region.containsKey(gridA) || !region.containsKey(gridB)) return Link.UNKNOWN;
+        return (root(gridA) == root(gridB)) ? Link.PROVEN : Link.SEPARATE;
+    }
+
+    /**
+     * Surcharge for a leg whose connectivity nobody has established.
+     *
+     * Well under {@link #disconnectedCost}, so a route known to be broken is
+     * still worse than one merely unproven — and well over nothing, so a proven
+     * route beats a hopeful straight line. Among several unproven candidates
+     * this cancels out and the ordering is what it should have been all along:
+     * <b>nearest first</b>.
+     */
+    public double unknownCost = 400;
 
     /** Estimated cost of walking between two points on one level. */
     private double walkCost(long seg, Coord from, long fromGrid, Coord to, long toGrid) {
         double c = from.dist(to) * travelFactor(seg);
-        if (!connected(fromGrid, toGrid)) c += disconnectedCost;
+        switch (linkage(fromGrid, toGrid)) {
+            case SEPARATE: c += disconnectedCost; break;
+            case UNKNOWN:  c += unknownCost; break;
+            default:       break;                  // proven: the distance is the cost
+        }
         return c;
     }
 
@@ -505,6 +564,11 @@ public class Crossings {
             depth[i] = 0;
         }
 
+        // Every doorway that could finish the route, and what it was costed
+        // at. Collected while planning rather than reconstructed afterwards,
+        // because the numbers that decided it only exist here.
+        List<String> candidates = new ArrayList<>();
+
         double direct = (allowDirect && from.seg == to.seg)
             ? walkCost(from.seg, from.pos, from.gridId, to.pos, to.gridId)
             : Double.POSITIVE_INFINITY;
@@ -524,8 +588,14 @@ public class Crossings {
             // when walking straight there has already been ruled out.
             if (segOfPort(usable, u) == to.seg && (allowDirect || depth[u] > 0)
                 && (!indoors(usable, u) || gridOfPort(usable, u) == to.gridId)) {
-                double total = du + walkCost(to.seg, posOfPort(usable, u),
-                                             gridOfPort(usable, u), to.pos, to.gridId);
+                double out = walkCost(to.seg, posOfPort(usable, u),
+                                      gridOfPort(usable, u), to.pos, to.gridId);
+                double total = du + out;
+                candidates.add(String.format("%s in %.0ft + out %.0ft = %.0f [%s]",
+                    endpointOfPort(usable, u).res.isEmpty()
+                        ? "door" : shortRes(endpointOfPort(usable, u).res),
+                    du, out, total,
+                    linkage(gridOfPort(usable, u), to.gridId)));
                 if (total < bestTotal) { bestTotal = total; bestEnd = u; }
             }
 
@@ -558,8 +628,10 @@ public class Crossings {
             }
         }
 
+        String why = explain(candidates, direct, bestTotal);
         if (bestEnd < 0)
-            return (direct < Double.POSITIVE_INFINITY) ? new Plan(new ArrayList<>(), direct) : null;
+            return (direct < Double.POSITIVE_INFINITY)
+                ? new Plan(new ArrayList<>(), direct, why) : null;
 
         // Walk the port chain back; every step onto a partner port is a hop.
         List<Integer> chain = new ArrayList<>();
@@ -574,7 +646,41 @@ public class Crossings {
                              segOfPort(usable, u), segOfPort(usable, v),
                              usable.get(u >> 1)));
         }
-        return new Plan(hops, bestTotal);
+        return new Plan(hops, bestTotal, why);
+    }
+
+    /** Cheapest first, and only the few worth reading. */
+    private static String explain(List<String> candidates, double direct, double best) {
+        if (candidates.isEmpty())
+            return (direct < Double.POSITIVE_INFINITY)
+                ? String.format("walking straight there, %.0ft", direct) : "nothing to choose from";
+        List<String> sorted = new ArrayList<>(candidates);
+        sorted.sort((x, y) -> Double.compare(costIn(x), costIn(y)));
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < sorted.size() && i < 4; i++) {
+            if (b.length() > 0) b.append(" | ");
+            b.append(sorted.get(i));
+        }
+        if (sorted.size() > 4) b.append(" | +").append(sorted.size() - 4).append(" more");
+        if (direct < Double.POSITIVE_INFINITY)
+            b.append(" | straight there ").append(String.format("%.0ft", direct));
+        return b.toString();
+    }
+
+    private static double costIn(String s) {
+        try {
+            int eq = s.indexOf('=');
+            int br = s.indexOf('[');
+            if (eq < 0 || br < 0) return Double.MAX_VALUE;
+            return Double.parseDouble(s.substring(eq + 1, br).trim());
+        } catch (RuntimeException e) {
+            return Double.MAX_VALUE;
+        }
+    }
+
+    private static String shortRes(String res) {
+        int i = res.lastIndexOf('/');
+        return (i < 0) ? res : res.substring(i + 1);
     }
 
     private static Endpoint endpointOfPort(List<Crossing> cs, int port) {
@@ -625,6 +731,7 @@ public class Crossings {
         if (timer < SAMPLE) return;
         timer = 0;
         if (gui.map == null || gui.mapfile == null) return;
+        noteHearth();
 
         Gob me = gui.map.player();
         if (me == null) {
@@ -648,14 +755,35 @@ public class Crossings {
         }
 
         if (lastSeg != null && lastAnchor != null && seg.longValue() != lastSeg.longValue()) {
-            // A gob at BOTH ends means we walked through something. Without one
-            // it's most likely a hearth teleport, which is not a route anyone
-            // can retrace on foot.
-            if (!lastAnchor.res.isEmpty() || !here.res.isEmpty())
+            // A recognised doorway at BOTH ends means we walked through
+            // something. The comment has said "both" since this was written;
+            // the code said `||`, which is EITHER — so a hearth teleport that
+            // happened to start beside a cave mouth was filed as a walkable
+            // route from that cave mouth to the hearth.
+            //
+            // Nothing about the record looks wrong afterwards. It names a real
+            // doorway at one end, so it plans beautifully — and then the walk
+            // arrives at the far end and there is no portal there, because
+            // there never was one, because nobody ever walked it. That is the
+            // two-hundred-tile trip to a spot where a portal has never been.
+            boolean bothEnds = !lastAnchor.res.isEmpty() && !here.res.isEmpty();
+            // And never a hearth trip, however the ends look.
+            //
+            // Teleporting home from beside one doorway to beside another
+            // satisfies "both ends" honestly and is still not a route. Known
+            // because the travel action was seen going out, NOT because we
+            // ended up near the hearth — walking home through a cave ends up
+            // near the hearth too, and that is the route worth having.
+            boolean wentHome = consumeHearthTravel();
+            if (bothEnds && !wentHome) {
                 record(lastAnchor, here);
-            else
-                gui.msg("Level change with no portal nearby — not recorded as a route.",
+            } else if (wentHome) {
+                gui.msg("Hearth teleport — not recorded as a route.",
                         java.awt.Color.GRAY);
+            } else {
+                gui.msg("Level change without a doorway at both ends — not "
+                        + "recorded as a route.", java.awt.Color.GRAY);
+            }
         } else if (lastSeg != null && lastGrid != null && lastGrid != here.gridId
                    && walkable(lastGrid, here.gridId)) {
             // Stayed on this level and moved to a neighbouring grid: those two
@@ -677,6 +805,42 @@ public class Crossings {
      * distinction matters because a teleport would otherwise weld two genuinely
      * separate regions together and undo the whole point of tracking them.
      */
+    /**
+     * Did somebody just ask to travel to the hearth?
+     *
+     * Watched at the SEND, which is the only honest place. The first attempt
+     * inferred it from the arrival — standing next to your own hearth fire when
+     * the level changed — and that is exactly what walking home through a cave
+     * looks like, because the hearth is at home. It suppressed the one route
+     * most worth learning.
+     *
+     * There is nothing to infer. `travel hearth` is a message the client sends,
+     * whether the player clicked the button or a bot called act(). Stamping it
+     * as it goes out costs one line and cannot be confused with walking.
+     *
+     * Consumed rather than merely read: one request accounts for exactly one
+     * level change. Otherwise a teleport home would go on suppressing every
+     * cave mouth walked through for the next minute.
+     */
+    private static volatile long hearthAskedAt = 0;
+    /** Long enough to cover the channel and the arrival, short enough not to
+     *  swallow a walk taken afterwards. */
+    private static final long HEARTH_WINDOW_MS = 30_000;
+
+    /** Called wherever an act message is sent; free unless it is the one. */
+    public static void noteAct(Object[] ad) {
+        if (ad == null || ad.length < 2) return;
+        if ("travel".equals(String.valueOf(ad[0])) && "hearth".equals(String.valueOf(ad[1])))
+            hearthAskedAt = System.currentTimeMillis();
+    }
+
+    public static boolean consumeHearthTravel() {
+        if (hearthAskedAt == 0
+            || System.currentTimeMillis() - hearthAskedAt >= HEARTH_WINDOW_MS) return false;
+        hearthAskedAt = 0;
+        return true;
+    }
+
     private boolean walkable(long a, long b) {
         Coord sa = gridSc(a), sb = gridSc(b);
         if (sa == null || sb == null) return false;
@@ -723,6 +887,93 @@ public class Crossings {
         return name;
     }
 
+    // ── Where home is ────────────────────────────────────────────────────────
+
+    /**
+     * The hearth fire's ground, learned by seeing one.
+     *
+     * Not marked and not configured, because it needs neither: the hearth is
+     * the one place in the world the character can reach from anywhere, and
+     * they walk past it constantly. Every sighting rewrites it, so moving house
+     * needs no maintenance. Anchored to a grid id and an offset, like everything
+     * else here, because no other coordinate survives a level change.
+     */
+    private Endpoint hearth = null;
+    /** The hearth fire, as the framework names it. Known, not guessed. */
+    private static final String HEARTH_RES = "gfx/terobjs/pow";
+    /** Only a hearth this close counts as ours to travel to. */
+    private static final double HEARTH_TILES = 24;
+
+    private void noteHearth() {
+        Gob me = (gui.map == null) ? null : gui.map.player();
+        if (me == null || me.rc == null) return;
+        Gob best = null;
+        double bestD = HEARTH_TILES * MCache.tilesz.x;
+        try {
+            for (Gob g : haven.Utils.getAllGobs(gui)) {
+                haven.Resource res = g.getres();
+                // A fireplace shares this resource. Learning one as home
+                // would aim every hearth shortcut at the kitchen.
+                if (res == null || !HEARTH_RES.equals(res.name)) continue;
+                if (!haven.automated.bot.Gobs.isHearth(g)) continue;
+                if (g.rc == null) continue;
+                double d = g.rc.dist(me.rc);
+                if (d < bestD) { bestD = d; best = g; }
+            }
+        } catch (RuntimeException e) {
+            return;
+        }
+        if (best == null) return;
+        try {
+            Coord tc = best.rc.floor(MCache.tilesz);
+            MCache.Grid g = gui.ui.sess.glob.map.getgridt(tc);
+            Endpoint now = new Endpoint(g.id, tc.x - g.ul.x, tc.y - g.ul.y, HEARTH_RES);
+            synchronized (this) {
+                if (hearth != null && hearth.sameSpot(now)) return;
+                hearth = now;
+            }
+            save();
+        } catch (RuntimeException e) {       // includes Loading
+        }
+    }
+
+    /**
+     * Where the hearth is, as somewhere a route can be planned to.
+     *
+     * Null when no hearth has been seen yet, or when its grid has never been
+     * mapped — both of which mean "cannot say", and cannot-say has to be a
+     * refusal for any caller deciding whether to spend a teleport on it.
+     */
+    public synchronized Place hearthPlace() {
+        if (hearth == null) return null;
+        return placeOf(hearth.gridId, hearth.offX, hearth.offY);
+    }
+
+    /**
+     * Where the hearth fire is on the level we are standing on, or null.
+     *
+     * For telling the character's own hearth from anything else that shares its
+     * resource. Null when it is on another level — which is the right answer:
+     * a hearth somewhere else cannot be the thing in front of us.
+     */
+    public synchronized Coord2d hearthAt() {
+        return (hearth == null) ? null : resolve(hearth);
+    }
+
+    /**
+     * What a route between two places would cost, without walking any of it.
+     *
+     * The planner's own estimate, so a decision made on this number and the trip
+     * that follows it cannot disagree about which way is shorter.
+     *
+     * @return null when no route is known, which is not the same as a long one.
+     */
+    public synchronized Double estimate(Place from, Place to) {
+        if (from == null || to == null) return null;
+        Plan p = plan(from, to, new HashSet<>(), true);
+        return (p == null) ? null : p.cost;
+    }
+
     /** Remember a crossing. Deduped, and saved immediately. */
     public synchronized void record(Endpoint a, Endpoint b) {
         for (Crossing c : crossings) {
@@ -732,6 +983,56 @@ public class Crossings {
         save();
         gui.msg("Learned a route: " + a + "  <->  " + b
                 + "  (" + crossings.size() + " known)", java.awt.Color.WHITE);
+    }
+
+    /**
+     * Strike a crossing off for good.
+     *
+     * For a record that has been <em>disproved</em>, which is a much stronger
+     * thing than one that failed: the character stood on the recorded spot, the
+     * map around it was loaded, and there was no doorway of any kind there. A
+     * record like that is not a route having a bad day, it is a route that does
+     * not exist — and left in the graph it is chosen again on the next trip,
+     * because the planner has no way to know it has already cost two hundred
+     * tiles of walking once today.
+     *
+     * Banning it for the trip is what happened before, and that is why the same
+     * walk was repeated every run.
+     *
+     * @return true if something was actually removed.
+     */
+    public synchronized boolean forget(Crossing c) {
+        if (c == null) return false;
+        boolean gone = crossings.removeIf(x -> x.links(c.a, c.b));
+        if (gone) {
+            save();
+            gui.msg("Forgot a route that isn't there: " + c.a + "  <->  " + c.b
+                    + "  (" + crossings.size() + " left)", java.awt.Color.YELLOW);
+        }
+        return gone;
+    }
+
+    /**
+     * Was this endpoint's own grid loaded, or is its position a guess?
+     *
+     * The distinction FRAMEWORK.md draws for {@code Anchor.gridHere}, and it
+     * matters most here. A loaded grid gives the exact spot. Otherwise the
+     * position is inferred through the saved map's segment coordinates, and a
+     * segment merge shifts those wholesale — so an inferred spot can be a
+     * confident answer about ground the doorway has never been anywhere near.
+     *
+     * Anything that judges a record by what it finds when it gets there has to
+     * ask this first, or it will strike off a perfectly good doorway because it
+     * walked to the wrong place to look for it.
+     */
+    public synchronized boolean exactly(Endpoint e) {
+        if (e == null) return false;
+        try {
+            for (MCache.Grid g : gui.ui.sess.glob.map.loadedGrids())
+                if (g.id == e.gridId) return true;
+        } catch (RuntimeException ex) {
+        }
+        return false;
     }
 
     // ── Persistence ──────────────────────────────────────────────────────────
@@ -747,6 +1048,15 @@ public class Crossings {
                 line = line.trim();
                 if (line.isEmpty() || line.startsWith("#")) continue;
                 String[] p = line.split("\\|");
+                if (p.length >= 4 && p[0].equals("hearth")) {
+                    try {
+                        hearth = new Endpoint(Long.parseLong(p[1]),
+                                              Integer.parseInt(p[2]),
+                                              Integer.parseInt(p[3]), HEARTH_RES);
+                    } catch (NumberFormatException ignored) {
+                    }
+                    continue;
+                }
                 if (p.length < 7) continue;
                 if (!p[0].equals("v1") && !p[0].equals("v2")) continue;
                 try {
@@ -775,6 +1085,13 @@ public class Crossings {
         try (Writer w = new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8)) {
             w.write("# Hurricane world crossings.\n");
             w.write("# v2|gridA|offAx|offAy|gridB|offBx|offBy|resA|resB\n");
+            w.write("# hearth|grid|offX|offY\n");
+            // Its own line type rather than squeezed into the crossing format,
+            // so a reader that predates it skips the line instead of parsing a
+            // route out of it.
+            if (hearth != null)
+                w.write("hearth|" + hearth.gridId + "|" + hearth.offX + "|"
+                        + hearth.offY + "\n");
             for (Crossing c : crossings) {
                 w.write("v2|" + c.a.gridId + "|" + c.a.offX + "|" + c.a.offY
                     + "|" + c.b.gridId + "|" + c.b.offX + "|" + c.b.offY

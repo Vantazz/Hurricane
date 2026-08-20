@@ -401,8 +401,28 @@ public class Upkeep {
         "barrel", "larder", "cabinet", "wardrobe", "shelf", "rack",
         "table", "stockpile", "cauldron", "pot"));
 
+    /**
+     * Does this open an inventory?
+     *
+     * The canonical list first, then the words.
+     *
+     * {@link haven.automated.bot.Containers#STORES} comes from the client's own
+     * container list and is exact; this class's {@link #CONTAINER_NAMES} is a
+     * substring match over basenames, which is why it reaches things the
+     * canonical list has never heard of — a table with food on it, a stockpile,
+     * a cauldron — and also why it silently misses ones it should have: nothing
+     * in it matches {@code stonecasket}, so a larder kept in caskets read as
+     * empty and the bot went hungry beside it.
+     *
+     * The union is both halves doing what each is good at, and it means a
+     * container the deposit side will happily fill is one the fetch side can
+     * certainly open. Two readings of "is this a container" that disagree is
+     * FRAMEWORK.md trap 24, and the way it shows up here is food going into a
+     * crate and never coming out.
+     */
     private static boolean isContainer(String rn) {
-        if (!rn.startsWith("gfx/terobjs/")) return false;
+        if (rn == null || !rn.startsWith("gfx/terobjs/")) return false;
+        if (haven.automated.bot.Containers.isStore(rn)) return true;
         String base = rn.substring(rn.lastIndexOf('/') + 1).toLowerCase();
         for (String n : CONTAINER_NAMES)
             if (base.contains(n)) return true;

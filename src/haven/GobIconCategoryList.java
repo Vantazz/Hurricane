@@ -57,7 +57,7 @@ public class GobIconCategoryList extends OldListBox<GobIconCategoryList.GobCateg
         return (super.mousedown(ev));
     }
 
-    enum GobCategory {
+    public enum GobCategory {
         ALL("all"),
         ANIMALS("kritters"),
         HERBS("herbs"),
@@ -279,7 +279,22 @@ public class GobIconCategoryList extends OldListBox<GobIconCategoryList.GobCateg
         }
 
         public static GobCategory categorize(GobIcon.Setting conf) {
-            String name = conf.res.name;
+            return categorize(conf.res.name);
+        }
+
+        /**
+         * The same question, asked of an icon resource name alone.
+         *
+         * A live gob carries the icon resource it is drawn with and no Setting,
+         * so anything that wants to categorise what is standing in front of it
+         * has only the name. Splitting the reading out rather than copying it
+         * keeps one answer to one question: a second implementation of
+         * "is this a tree" is a second answer waiting to disagree.
+         */
+        public static GobCategory categorize(String name) {
+            if(name == null) {
+                return GobCategory.OTHER;
+            }
             if(name.contains("mm/trees/")) {
                 return GobCategory.TREE;
             } else if(Arrays.stream(ANIMAL_PATHS).anyMatch(name::contains)) {

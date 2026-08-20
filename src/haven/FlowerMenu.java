@@ -267,6 +267,11 @@ public class FlowerMenu extends Widget {
 	organizeVertical(opts);
 //	new Opening().ntick(0);
 	resize(contentsz().add(new Coord(UI.scale(3), UI.scale(3))));
+	// The menu announcing itself, so nothing has to poll the widget tree for
+	// it and nothing can give up a moment before it lands. Before the
+	// auto-select, because that may answer and destroy it immediately and a
+	// waiter still needs to know it existed.
+	try { haven.automated.bot.Live.menuArrived(); } catch(Throwable ignored) {}
 	tryAutoSelect();
     }
 
@@ -311,6 +316,15 @@ public class FlowerMenu extends Widget {
     }
 
     public void choose(Petal option) {
+	// ANSWER FIRST. Bookkeeping cannot sit in front of the message.
+	//
+	// The observer below used to run before this, which put arbitrary work —
+	// a lock, and a file write — between choosing a petal and the message
+	// that enacts it. Anything slow or blocked there does not merely delay
+	// the record, it delays the CHOICE: the menu stays open, the server never
+	// hears the answer, and whatever was waiting on the result waits for its
+	// full timeout with the menu sitting on screen. Which is exactly what
+	// being stuck on a flower menu looks like.
 	if(option == null) {
 	    wdgmsg("cl", -1);
 	} else {
@@ -318,6 +332,15 @@ public class FlowerMenu extends Widget {
 			AutoRepeatFlowerMenuScript.option = option.name;
 		}
 	    wdgmsg("cl", option.num, ui.modflags());
+	}
+	// Now the record. Every answered menu is evidence, including the
+	// player's own — a berry picked by hand is discovered just as thoroughly
+	// as one picked by a bot. See Discoverer.noteChoice.
+	try {
+	    if(option != null)
+		haven.automated.bots.Discoverer.noteChoice(options, option.name);
+	// Throwable: an Error here would kill the UI thread mid-frame.
+	} catch(Throwable e) {
 	}
     }
 

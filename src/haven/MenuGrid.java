@@ -170,6 +170,13 @@ public class MenuGrid extends Widget implements KeyBinding.Bindable {
 	    return(KeyBinding.get("scm/" + res.name, hotkey()));
 	}
 	public void use(Interaction iact) {
+	    // Every action the player fires passes through here, including
+	    // "Travel to hearth fire". Seeing it sent is what lets the route
+	    // learner tell a teleport from a walk.
+	    try {
+		haven.automated.world.Crossings.noteAct(act().ad);
+	    } catch (Throwable e) {
+	    }
 	    Object[] eact = new Object[] {pag.scm.ui.modflags()};
 	    if(iact.mc != null) {
 		eact = Utils.extend(eact, iact.mc.floor(OCache.posres));
@@ -778,6 +785,7 @@ public class MenuGrid extends Widget implements KeyBinding.Bindable {
 		makeLocal("customclient/menugrid/Toggles/FlowerMenuAutoSelect");
 		makeLocal("customclient/menugrid/Toggles/SearchSettings");
 		makeLocal("customclient/menugrid/Toggles/SmartWalk");
+		makeLocal("customclient/menugrid/Toggles/MoveDebugOverlay");
 
 		// Category: Bots
 		makeLocal("customclient/menugrid/Bots/OceanScoutBot");
@@ -791,10 +799,15 @@ public class MenuGrid extends Widget implements KeyBinding.Bindable {
 		makeLocal("customclient/menugrid/Bots/SquirrelCacheLooterBot");
 		makeLocal("customclient/menugrid/Bots/MinesweeperBot");
 		makeLocal("customclient/menugrid/Bots/TreeChopperBot");
+		makeLocal("customclient/menugrid/Bots/GrubStockerBot");
+		makeLocal("customclient/menugrid/Bots/BotNeedsWindow");
+		makeLocal("customclient/menugrid/Bots/AnglerBot");
+		makeLocal("customclient/menugrid/Bots/DiscovererBot");
 
 		// Category: Other Scripts & Tools
 		makeLocal("customclient/menugrid/OtherScriptsAndTools/Add9CoalScript");
 		makeLocal("customclient/menugrid/OtherScriptsAndTools/Add12CoalScript");
+		makeLocal("customclient/menugrid/OtherScriptsAndTools/WalkHere");
 		makeLocal("customclient/menugrid/OtherScriptsAndTools/CloverScript");
 		makeLocal("customclient/menugrid/OtherScriptsAndTools/CoracleScript");
 		makeLocal("customclient/menugrid/OtherScriptsAndTools/SkisScript");
@@ -893,12 +906,22 @@ public class MenuGrid extends Widget implements KeyBinding.Bindable {
                 OptWnd.walkWithPathFinderCheckBox.set(!OptWnd.walkWithPathFinderCheckBox.a);
 			} else if (ad[2].equals("SmartWalk")) {
                 OptWnd.smartWalkCheckBox.set(!OptWnd.smartWalkCheckBox.a);
+			} else if (ad[2].equals("MoveDebugOverlay")) {
+                OptWnd.moveDebugOverlayCheckBox.set(!OptWnd.moveDebugOverlayCheckBox.a);
 			} else if (ad[2].equals("SearchSettings")) {
 				gui.toggleoptsearch();
 			}
 		} else if (ad[1].equals("Bots")) { // Category: Toggles
 			if (ad[2].equals("TreeChopperBot")) {
 				gui.toggleTreeChopperWindow();
+			} else if (ad[2].equals("BotNeedsWindow")) {
+				ui.gui.toggleBotNeedsWindow();
+			} else if (ad[2].equals("AnglerBot")) {
+				gui.toggleAnglerWindow();
+			} else if (ad[2].equals("GrubStockerBot")) {
+				gui.toggleGrubStockerWindow();
+			} else if (ad[2].equals("DiscovererBot")) {
+				gui.toggleDiscovererWindow();
 			} else if (ad[2].equals("OceanScoutBot")) {
 				if (gui.OceanScoutBot == null && gui.oceanScoutBotThread == null) {
 					gui.OceanScoutBot = new OceanScoutBot(gui);
@@ -1038,7 +1061,13 @@ public class MenuGrid extends Widget implements KeyBinding.Bindable {
 				}
 			}
 		} else if (ad[1].equals("OtherScriptsAndTools")) {
-			if (ad[2].equals("Add9CoalScript")) {
+			if (ad[2].equals("WalkHere")) {
+				// Press to walk to whatever the mouse is over, using the bot
+				// framework's walker. Pressed again while walking, it stops.
+				// No thread bookkeeping here: WalkHere owns its own, because a
+				// second press must supersede the first rather than race it.
+				haven.automated.movement.WalkHere.goToCursor(gui);
+			} else if (ad[2].equals("Add9CoalScript")) {
 				gui.runActionThread(new Thread(new AddCoalToSmelter(gui, 9), "Add9Coal"));
 			} else if (ad[2].equals("Add12CoalScript")) {
 				gui.runActionThread(new Thread(new AddCoalToSmelter(gui, 12), "Add12Coal"));

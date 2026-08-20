@@ -2701,7 +2701,12 @@ public class BotWalker {
             String rn = res.name;
             if (rn.equals("gfx/borka/body")) {
                 if (!avoidPlayers) continue;
-            } else if (!AUtils.potentialAggroTargets.contains(rn)) {
+            } else if (!haven.automated.movement.Hazards.dangerous(rn)) {
+                // Through the framework's reading rather than the raw aggro
+                // list, so this walker and the Steersman cannot disagree about
+                // which animals are worth a detour. Two answers to that would
+                // show up as Smart Walk swerving round a fox that Walk Here
+                // strolls past, with nothing to say why.
                 continue;
             }
             if (gob.knocked != null && gob.knocked) continue; // skip KO'd/dead

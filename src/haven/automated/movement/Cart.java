@@ -207,6 +207,9 @@ public class Cart {
     private static long latchFor = 0;
     /** Survives losing the load, so there is something to go back for. */
     private static long lastGob = 0;
+    /** A load we watched come off the rope. Near it and wearing the towed
+     *  state is not enough to call it ours again. */
+    private static long shedGob = 0;
     /** Slack past the leash before a cart counts as let go rather than lagging. */
     private static final double DROPPED_SLACK = haven.MCache.tilesz.x;
     /** How far off a vehicle must be before it counts as certainly parked.
@@ -221,7 +224,42 @@ public class Cart {
         return (have == null) ? now : (have * (1 - EMA_ALPHA)) + (now * EMA_ALPHA);
     }
 
-    public static Cart towedBy(Gob me, Iterable<Gob> gobs) {
+    /**
+     * Who is on the rope — asked as often as anyone likes.
+     *
+     * What is behind this is a state machine, not a query. It remembers what
+     * each load was wearing last time so it can tell a change from a still, and
+     * that only means anything if it is driven once per change. The movement
+     * layer does exactly that, once a tick, from one thread, which is why it has
+     * always read correctly.
+     *
+     * A bot polling it several times a second from its own thread drives the
+     * same machine much harder, and the readings in between are not new
+     * information — they are the same instant, read again, with the memory of
+     * the previous instant overwritten each time. That is enough to lose a
+     * transition, and losing the wrong one taught a parked cart's look as
+     * meaning towed.
+     *
+     * So the reading is worked out at most a few times a second and shared. The
+     * answer is no staler than the thing it describes, extra callers cost
+     * nothing, and there is exactly one writer of the memory again.
+     */
+    public static synchronized Cart towedBy(Gob me, Iterable<Gob> gobs) {
+        long now = System.currentTimeMillis();
+        long who = (me == null) ? 0 : me.id;
+        if (who == evalFor && (now - evalAt) < EVAL_MS) return evalWas;
+        Cart r = evaluate(me, gobs);
+        evalAt = now; evalFor = who; evalWas = r;
+        return r;
+    }
+
+    /** How long a reading stands for. Well under the time anything it describes
+     *  takes to change, and well over the rate a caller can usefully ask. */
+    private static final long EVAL_MS = 200;
+    private static long evalAt = 0, evalFor = 0;
+    private static Cart evalWas = null;
+
+    private static Cart evaluate(Gob me, Iterable<Gob> gobs) {
         load();
         if (me == null) { latchGob = 0; wasHoming = false; return null; }
 
@@ -271,6 +309,8 @@ public class Cart {
                       .add(rest);
         }
 
+        if (homing != null && homing.id == shedGob) shedGob = 0;
+
         // And what a load on the rope looks like, from one that certainly is.
         if (homing != null) {
             Integer seen = look(homing);
@@ -291,6 +331,7 @@ public class Cart {
         if (homing == null) {
             for (Gob g : gobs) {
                 if (g.id == me.id || !isVehicleRes(resName(g))) continue;
+                if (g.id == shedGob) continue;      // on the ground until shown otherwise
                 if (me.rc.dist(g.rc) > MAX_LEASH + DROPPED_SLACK) continue;
                 Integer seen = look(g);
                 if (seen == null) continue;
@@ -333,8 +374,25 @@ public class Cart {
                 // CHANGED since we last looked at it — material does not change,
                 // so on a cart standing beside us that is a lift, and it is
                 // readable the instant it happens without anything moving.
+                // A change is a change. It is not a lift.
+                //
+                // "This gob's own state changed, so it was picked up" is only
+                // half true and the other half is ruinous: putting a cart DOWN
+                // changes its state by exactly the same amount, so the drop
+                // teaches the resting look as meaning towed. From then on a cart
+                // sitting on the ground reads as held, letting go of one can
+                // never be noticed, and the record says so in as many words —
+                // proven=true on the parked value, with the parked set emptied
+                // because learning a value as towed strikes it out of rest.
+                //
+                // What direction a change was in is knowable, but only from the
+                // side we already have a name for: a load that has just STOPPED
+                // wearing what a parked one wears has been lifted. Changing to
+                // something unrecognised, from something unrecognised, says
+                // nothing at all and is left alone.
                 Integer had = lastLook.get(g.id);
-                boolean changed = (had != null) && !had.equals(seen);
+                boolean changed = (had != null) && !had.equals(seen)
+                    && haveRest && restKnown.contains(had);
 
                 // Or: this KIND of vehicle has been seen parked, and this one
                 // is not wearing what a parked one wears.
@@ -350,13 +408,31 @@ public class Cart {
                 // live in the VarMats attribute, which every one of these gobs
                 // carries separately. What is left in the state byte is the
                 // state.
-                boolean odd = haveRest;         // got past the check above
-
-                if (!towedLook.contains(seen) && !changed && !odd) continue;
+                // ...and that is NOT enough on its own.
+                //
+                // "This kind has been seen parked and this one looks different"
+                // reads every unfamiliar state as a tow. Every vehicle has more
+                // states than parked-and-tilted — a boat afloat, a boat on
+                // grass, a cart with something in it — so standing near any of
+                // them was enough to be told we were hauling it.
+                //
+                // What that cost: a bot that had just set its boat down at the
+                // hearth latched onto a vehicle standing nearby, switched to
+                // TOWING, and asked the router for a haul route to the tackle
+                // cupboards. "No way through for the cart", for a cart nobody
+                // was touching, on a walk that had nothing to do with carts.
+                //
+                // Being near a load that looks unusual is not evidence of
+                // towing it. Two things are, and both are kept: a state already
+                // PROVEN to mean towed by a homing sighting, and this gob's own
+                // state having changed out of a known parked look, which is a
+                // lift happening in front of us. An unfamiliar state is simply
+                // unfamiliar.
+                if (!towedLook.contains(seen) && !changed) continue;
                 // Whichever way it was worked out, it is worth keeping: once
                 // written down, the next session knows it outright and none of
                 // this reasoning has to happen again.
-                if (changed || odd) learnTowed(rn, seen);
+                if (changed) learnTowed(rn, seen);
                 // Either a state already proven to mean towed, or one the server
                 // has set for reasons of its own — and a cart has only the one
                 // reason. A load standing tilted behind us is not a subtle
@@ -496,8 +572,24 @@ public class Cart {
             // being raised.
             if (latchGob != 0) lastGob = latchGob;
             latchGob = 0;
+            // And it stays off until something shows it back on.
+            //
+            // A load shed mid-haul is still wearing the towed state — it was
+            // towed a moment ago and nothing has told it otherwise — so walking
+            // back towards it puts it within recognising distance of a test
+            // that reads exactly that state and concludes we are towing it
+            // again. We are not; it is lying on the ground. Then the plan walks
+            // away, the separation grows, this test sheds it a second time, and
+            // the pair oscillate: back for it, towing, off again, back for it,
+            // twice a second, with the cart never moving an inch.
+            //
+            // Being near a load that looks towed is not evidence of towing it.
+            // Being handed one is: a homing aimed at us, or our own hand on it.
+            // Until one of those, this gob is on the ground.
+            shedGob = cart.id;
             return null;
         }
+        shedGob = 0;
         latchGob = cart.id;
         lastGob = cart.id;
         latchFor = me.id;
@@ -510,6 +602,85 @@ public class Cart {
         return (lastGob == 0) ? null : lastGob;
     }
 
+
+    /**
+     * We let go of it on purpose.
+     *
+     * The latch is the detector's BELIEF that a load is on the rope, and it is
+     * inferred — from a homing, or from the load wearing something a parked one
+     * of its kind does not wear. Inference is all there is when watching someone
+     * else, but it is second-best when the hands are ours: a bot that has just
+     * clicked to set a cart down knows something the pictures do not show yet,
+     * and in a wood with no other cart to have learned the parked look from,
+     * the pictures may never show it. The belief then outlives the fact and the
+     * job stops on a cart that is plainly on the ground.
+     *
+     * So the actor tells the detector. Nothing is learned or unlearned by this —
+     * no look is filed as meaning anything — and if the cart is in fact still on
+     * the rope the very next reading latches it straight back. It only clears a
+     * belief whose owner has said it is wrong.
+     *
+     * The identity is kept, because a load just let go of is exactly the one
+     * that might need fetching.
+     */
+    public static void letGo() {
+        evalAt = 0; evalWas = null;             // our own doing; do not serve a stale yes
+        if (latchGob != 0) { lastGob = latchGob; shedGob = latchGob; }
+        latchGob = 0;
+        wasHoming = false;
+    }
+
+    /** The state a load is wearing, for a caller that wants to compare it
+     *  against the same thing later. */
+    public static Integer lookOf(Gob g) {
+        return look(g);
+    }
+
+    /**
+     * We let go of it, and here is the proof.
+     *
+     * If the load is wearing something different from what it wore while we
+     * held it, then the release demonstrably happened — and the thing it is
+     * wearing NOW is what this kind of load looks like at rest. That is a
+     * demonstration rather than an inference, which is what makes it safe to
+     * write down: the one way to mislearn here would be for the click to have
+     * done nothing, and then the state would not have changed and nothing is
+     * recorded.
+     *
+     * It also repairs the opposite mistake. Filing a value as at-rest strikes it
+     * out of the towed record, so a resting look that was wrongly learned as
+     * towed — by a drop being read as a lift — is corrected the first time a
+     * cart is put down deliberately.
+     */
+    public static void letGo(Gob cart, Integer before) {
+        letGo();
+        // Put down on purpose stays put down.
+        //
+        // Dropping the latch is not enough by itself: the load is standing right
+        // next to us still wearing whatever it wore a second ago, and the
+        // look-based recogniser will happily latch it again on the next reading.
+        // Then the walker plans hauls for a cart nobody is holding, gets nowhere,
+        // and the recovery sets off to fetch a cart that is exactly where it was
+        // left — between every pair of trees, for ever.
+        if (cart != null) shedGob = cart.id;
+        if (cart == null || before == null) return;
+        Integer now = look(cart);
+        if (now == null || now.equals(before)) return;
+        String rn = resName(cart);
+        if (rn == null) return;
+        learnParked(rn, now);
+    }
+
+    private static void learnParked(String res, int value) {
+        java.util.Set<Integer> rest =
+            looseByRes.computeIfAbsent(res, k -> new java.util.HashSet<>());
+        boolean fresh = rest.add(value);
+        looseLook.add(value);
+        boolean cured = towedLook.remove(value);
+        java.util.Set<Integer> towed = towedByRes.get(res);
+        if (towed != null) cured |= towed.remove(value);
+        if (fresh || cured) save();
+    }
 
     public static void forget() {
         latchGob = 0;
@@ -530,6 +701,8 @@ public class Cart {
      * last step, which for something we are standing next to is fine.
      */
     public static void lift(haven.GameUI gui, Gob cart) {
+        if (cart != null && cart.id == shedGob) shedGob = 0;
+        evalAt = 0; evalWas = null;
         // A right-click on the vehicle, and nothing else.
         //
         // This used to arm the carry action and left-click, copied from the
@@ -841,7 +1014,7 @@ public class Cart {
             Integer seen = look(g);
             java.util.Set<Integer> loose = looseByRes.get(rn);
             Integer had = lastLook.get(g.id);
-            return String.format("look=%s parkedLooks=%s proven=%s changed=%s odd=%s",
+            return String.format("look=%s parkedLooks=%s proven=%s changed=%s unfamiliar=%s(ignored)",
                 seen, loose, (seen != null) && towedLook.contains(seen),
                 (had != null) && !had.equals(seen),
                 (loose != null) && !loose.isEmpty() && (seen != null) && !loose.contains(seen));

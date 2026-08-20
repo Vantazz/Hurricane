@@ -33,6 +33,16 @@ public class BotAreasWindow extends Window {
 
     public BotAreasWindow(GameUI gui, BotAreaManager mgr) {
         super(Coord.z, "Bot Areas", true);
+        // The X button did nothing at all.
+        //
+        // It sends wdgmsg("close"), which for a window the client made itself
+        // goes to a parent that has never heard of it. Pointed at show(false)
+        // rather than at a destroy, because GameUI holds these windows for the
+        // life of the session and toggles them with show(!visible) — tearing
+        // one down would leave it holding a dead reference and the menu entry
+        // would stop working. Each window's own show(false) already stops its
+        // bot and clears its overlays.
+        reqclose(() -> show(false));
         this.gui = gui;
         this.mgr = mgr;
 
@@ -260,8 +270,20 @@ public class BotAreasWindow extends Window {
     }
 
     private void testRefillWater() {
-        MarkedArea water = pickArea(MarkedArea.Type.WATER);
-        if (water == null) { status("No Water area marked — mark one first"); return; }
+        // The bots' own water mark, not this window's list.
+        //
+        // This window is a debugging interface and its areas are whatever was
+        // last being poked at — so testing the refill against them tests
+        // something no bot will ever do. The mark that matters is the one in the
+        // Bot Needs window, which is what every bot actually drinks from.
+        haven.automated.bot.Needs.load(gui);
+        MarkedArea found = haven.automated.bot.Needs.waterArea(gui);
+        if (found == null) found = pickArea(MarkedArea.Type.WATER);
+        final MarkedArea water = found;
+        if (water == null) {
+            status("No water marked — mark one in the Bot Needs window");
+            return;
+        }
         runTask("RefillWaterTest", () -> {
             Steersman s = new Steersman(gui);
             s.statusSink = this::status;

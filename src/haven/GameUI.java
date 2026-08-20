@@ -1864,13 +1864,74 @@ public class GameUI extends ConsoleHost implements Console.Directory, UI.Notice.
     public haven.automated.bots.TreeChopperWindow treeChopperWindow;
 
     /* First bot built on the area framework. Toggle with console command :chopper */
+    public haven.automated.bots.GrubStockerWindow grubStockerWindow;
+
+    /** The shared water/food marks every bot uses. Its own window and its own
+     *  file, so no bot depends on the framework's debugging area list. */
+    public haven.automated.bots.BotNeedsWindow botNeedsWindow = null;
+
+    public void toggleBotNeedsWindow() {
+	if(botNeedsWindow == null) {
+	    botNeedsWindow = add(new haven.automated.bots.BotNeedsWindow(this), UI.scale(320, 220));
+	} else {
+	    botNeedsWindow.show(!botNeedsWindow.visible);
+	}
+    }
+
+    /** Fishing: survey the water, then work the best spot. */
+    public haven.automated.bots.AnglerWindow anglerWindow;
+
+    public void toggleAnglerWindow() {
+	/* Same as the others: the bot owns its own marks, but the world graph
+	 * the router reads lives on the area manager, and crossing levels for a
+	 * hearth trip needs it. */
+	if(botAreaManager == null)
+	    botAreaManager = new haven.automated.areas.BotAreaManager(this);
+	if(anglerWindow == null) {
+	    anglerWindow = add(new haven.automated.bots.AnglerWindow(this), UI.scale(240, 120));
+	} else {
+	    anglerWindow.show(!anglerWindow.visible);
+	}
+    }
+
+    public void toggleGrubStockerWindow() {
+	if(botAreaManager == null)
+	    botAreaManager = new haven.automated.areas.BotAreaManager(this);
+	if(grubStockerWindow == null) {
+	    grubStockerWindow = add(new haven.automated.bots.GrubStockerWindow(this), UI.scale(300, 200));
+	} else {
+	    grubStockerWindow.show(!grubStockerWindow.visible);
+	}
+    }
+
     public void toggleTreeChopperWindow() {
+	/* The bot marks and stores its own ground, so it needs nothing from the
+	 * area manager. The manager is still built here because the world graph
+	 * the router reads lives on it — routes learned by walking, which every
+	 * bot benefits from and none of them owns. */
 	if(botAreaManager == null)
 	    botAreaManager = new haven.automated.areas.BotAreaManager(this);
 	if(treeChopperWindow == null) {
-	    treeChopperWindow = add(new haven.automated.bots.TreeChopperWindow(this, botAreaManager), UI.scale(280, 180));
+	    treeChopperWindow = add(new haven.automated.bots.TreeChopperWindow(this), UI.scale(280, 180));
 	} else {
 	    treeChopperWindow.show(!treeChopperWindow.visible);
+	}
+    }
+
+    /** Meets one of every tree, bush and forageable, tries everything it can on
+     *  each, and drops the results. Toggle with console command :discover */
+    public haven.automated.bots.DiscovererWindow discovererWindow;
+
+    public void toggleDiscovererWindow() {
+	/* Its checklist is its own file and its identities come from the icon
+	 * settings, so it needs nothing from the area manager — but the world
+	 * graph the router reads lives there, and this bot walks a long way. */
+	if(botAreaManager == null)
+	    botAreaManager = new haven.automated.areas.BotAreaManager(this);
+	if(discovererWindow == null) {
+	    discovererWindow = add(new haven.automated.bots.DiscovererWindow(this), UI.scale(300, 160));
+	} else {
+	    discovererWindow.show(!discovererWindow.visible);
 	}
     }
 
@@ -2392,6 +2453,7 @@ public class GameUI extends ConsoleHost implements Console.Directory, UI.Notice.
     }
     
     public void act(String... args) {
+	try { haven.automated.world.Crossings.noteAct(args); } catch(Throwable ignored) {}
 	wdgmsg("act", (Object[])args);
     }
 
@@ -2429,6 +2491,11 @@ public class GameUI extends ConsoleHost implements Console.Directory, UI.Notice.
 	cmdmap.put("chopper", new Console.Command() {
 		public void run(Console cons, String[] args) {
 		    toggleTreeChopperWindow();
+		}
+	    });
+	cmdmap.put("discover", new Console.Command() {
+		public void run(Console cons, String[] args) {
+		    toggleDiscovererWindow();
 		}
 	    });
 	cmdmap.put("act", new Console.Command() {

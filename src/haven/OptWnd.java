@@ -3320,6 +3320,7 @@ public class OptWnd extends Window {
 	public static CheckBox enableQueuedMovementCheckBox;
     public static CheckBox walkWithPathFinderCheckBox;
     public static CheckBox smartWalkCheckBox;
+    public static CheckBox moveDebugOverlayCheckBox;
     public static CheckBox drawPathfinderRouteCheckBox;
 
 	public class GameplayAutomationSettingsPanel extends Panel {
@@ -3576,6 +3577,18 @@ public class OptWnd extends Window {
                 }
             }, prev.pos("bl").adds(12, 2));
 
+            prev = add(moveDebugOverlayCheckBox = new CheckBox("Draw Bot Walker Hitboxes (red obstacle outlines, yellow cliffs)"){
+                {a = haven.automated.movement.MoveDebug.shown();}
+                public void set(boolean val) {
+                    haven.automated.movement.MoveDebug.shown(val);
+                    a = val;
+                    if (ui != null && ui.gui != null) {
+                        ui.gui.optionInfoMsg("Bot Walker Debug Overlay is now " + (val ? "ENABLED" : "DISABLED") + ".", (val ? msgGreen : msgRed), Audio.resclip(val ? Toggle.sfxon : Toggle.sfxoff));
+                    }
+                }
+            }, prev.pos("bl").adds(-12, 12));
+            moveDebugOverlayCheckBox.tooltip = moveDebugOverlayTooltip;
+
 			Widget backButton;
 			add(backButton = new PButton(UI.scale(200), "Back", 27, back, "Advanced Settings"), prev.pos("bl").adds(0, 18));
 			pack();
@@ -3588,6 +3601,7 @@ public class OptWnd extends Window {
 	public static CheckBox noCursorItemDroppingAnywhereCheckBox;
 	public static CheckBox noCursorItemDroppingInWaterCheckBox;
 	public static CheckBox useOGControlsForBuildingAndPlacingCheckBox;
+	public static CheckBox snapPlacementToNearbyEdgesCheckBox;
 	public static CheckBox useImprovedInventoryTransferControlsCheckBox;
 	public static CheckBox tileCenteringCheckBox;
 	public static CheckBox clickThroughContainerDecalCheckBox;
@@ -3662,6 +3676,13 @@ public class OptWnd extends Window {
 				}
 			}, prev.pos("bl").adds(0, 12));
 			useOGControlsForBuildingAndPlacingCheckBox.tooltip = useOGControlsForBuildingAndPlacingTooltip;
+			prev = add(snapPlacementToNearbyEdgesCheckBox = new CheckBox("Snap Placement to nearby Hitbox edges"){
+				{a = Utils.getprefb("snapPlacementToNearbyEdges", true);}
+				public void changed(boolean val) {
+					Utils.setprefb("snapPlacementToNearbyEdges", val);
+				}
+			}, prev.pos("bl").adds(0, 2));
+			snapPlacementToNearbyEdgesCheckBox.tooltip = snapPlacementToNearbyEdgesTooltip;
 			prev = add(useImprovedInventoryTransferControlsCheckBox = new CheckBox("Use improved Inventory Transfer controls (hold Alt)"){
 				{a = Utils.getprefb("useImprovedInventoryTransferControls", true);}
 				public void changed(boolean val) {
@@ -5500,6 +5521,14 @@ public class OptWnd extends Window {
             "\n" +
             "\n$col[218,163,0]{Action Button:} $col[185,185,185]{This setting can also be turned on/off using an action button from the menu grid (Custom Client Extras → Toggles).}", UI.scale(300));
 
+    private static final Object moveDebugOverlayTooltip = RichText.render("Draws what the $col[218,163,0]{bot framework's walker} is thinking: the planned route, the $col[218,163,0]{red outlines} of everything it treats as solid, the $col[218,163,0]{yellow lines} on every cliff tile it can see, and the keep-out rings around anything dangerous." +
+            "\n" +
+            "\nA debugging aid, and off by default. It is worth turning on when a bot walks somewhere strange — anything the client's own hitbox overlay (Shift+B) draws that has no red outline here is geometry the planner is blind to, and a red cliff face with no yellow line on it is a cliff it cannot see." +
+            "\n" +
+            "\nWith it off, walking is unaffected — only the drawing stops." +
+            "\n" +
+            "\n$col[218,163,0]{Action Button:} $col[185,185,185]{This setting can also be turned on/off using an action button from the menu grid (Custom Client Extras → Toggles).}", UI.scale(300));
+
 	// Altered Gameplay Settings Tooltips
 	private static final Object overrideCursorItemWhenHoldingAltTooltip = RichText.render("Holding Alt while having an item on your cursor will allow you to left click to walk, or right click to interact with objects, rather than drop it on the ground." +
 			"\n" +
@@ -5528,6 +5557,11 @@ public class OptWnd extends Window {
 	private static final Object useOGControlsForBuildingAndPlacingTooltip = RichText.render("Hold Ctrl to smoothly place, and Ctrl+Shift to also smoothly rotate. To walk to the place you click (rather than build/place the object) hold Alt." +
 			"\n" +
 			"\n$col[185,185,185]{Idk why Loftar changed them when he did, but some of you might be used to the new controls rather than the OG ones, so you have the option to disable this.}", UI.scale(320));
+	private static final Object snapPlacementToNearbyEdgesTooltip = RichText.render("Replaces the tile-center snap of the default placement mode. The ghost now moves smoothly, exactly as it does while you hold the modifier, except that it is pulled flush against the collision boxes of the objects around it." +
+			"\n" +
+			"\nIt grabs one axis at a time, so an object held against a wall still slides freely along that wall, and only locks the second axis once it reaches a corner. While it has hold of an edge it also stops turning to face you, so it cannot flip itself out of the corner you are putting it in." +
+			"\n" +
+			"\n$col[185,185,185]{Hold the modifier to place smoothly with no snapping at all. Turning this option off restores the original tile-center default. Use the \"placesnap\" console command on its own to see what the last placement did, or \"placesnap <grab> <deadzone>\" to tune how eagerly it grabs and how far you have to drag to let go again; the defaults are 3.5 and 6.5, on a tile that is 11 units wide.}", UI.scale(320));
 	private static final Object useImprovedInventoryTransferControlsTooltip = RichText.render("Alt+Left Click for descending order, and Alt+Right click for ascending order.", UI.scale(320));
 	private static final Object tileCenteringTooltip = RichText.render("This forces your left and right clicks in the world to go to the center of the tile you clicked. So you will always walk to the center of the tile, or place items down on the center." +
 			"\n" +

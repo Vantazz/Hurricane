@@ -2145,18 +2145,43 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
 
     public static class StdPlace implements PlobAdjust {
 	boolean freerot = false;
+	boolean caught = false;
+	final PlobSnap snap = new PlobSnap();
 
 	public void adjust(Plob plob, Coord pc, Coord2d mc, int modflags) {
-	    Coord2d nc;
-	    if((!OptWnd.useOGControlsForBuildingAndPlacingCheckBox.a && ((modflags & UI.MOD_SHIFT) == 0)) || (OptWnd.useOGControlsForBuildingAndPlacingCheckBox.a && ((modflags & UI.MOD_CTRL) == 0)))
-		nc = mc.floor(tilesz).mul(tilesz).add(tilesz.div(2));
-	    else if(plobpgran > 0)
-		nc = mc.div(tilesz).mul(plobpgran).roundf().div(plobpgran).mul(tilesz);
-	    else
-		nc = mc;
+	    boolean nomod = (!OptWnd.useOGControlsForBuildingAndPlacingCheckBox.a && ((modflags & UI.MOD_SHIFT) == 0)) ||
+		(OptWnd.useOGControlsForBuildingAndPlacingCheckBox.a && ((modflags & UI.MOD_CTRL) == 0));
+	    boolean snapping = nomod && OptWnd.snapPlacementToNearbyEdgesCheckBox.a;
 	    Gob pl = plob.mv().player();
-	    if((pl != null) && !freerot)
-		plob.move(nc, Math.round(plob.rc.angle(pl.rc) / (Math.PI / 2)) * (Math.PI / 2));
+	    boolean autorot = (pl != null) && !freerot;
+	    double sa = autorot ? (Math.round(plob.rc.angle(pl.rc) / (Math.PI / 2)) * (Math.PI / 2)) : plob.a;
+	    /* Hold the angle for as long as the ghost has an edge: a footprint
+	     * that keeps turning to face the player cannot stay flush against
+	     * anything, and flips on its own as you slide it past yourself. */
+	    double na = (snapping && caught) ? plob.a : sa;
+	    Coord2d nc = null;
+	    if(snapping) {
+		nc = snap.snap(plob, mc, na);
+		caught = (nc != null);
+		if(!caught)
+		    na = sa;
+	    } else {
+		snap.reset();
+		caught = false;
+	    }
+	    if(nc == null) {
+		/* Unsnapped placement is the smooth one, the same as holding
+		 * the modifier -- the tile grid is only for when snapping is
+		 * turned off altogether. */
+		if(nomod && !OptWnd.snapPlacementToNearbyEdgesCheckBox.a)
+		    nc = mc.floor(tilesz).mul(tilesz).add(tilesz.div(2));
+		else if(plobpgran > 0)
+		    nc = mc.div(tilesz).mul(plobpgran).roundf().div(plobpgran).mul(tilesz);
+		else
+		    nc = mc;
+	    }
+	    if(autorot)
+		plob.move(nc, na);
 	    else
 		plob.move(nc);
 	}
@@ -2417,7 +2442,96 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
      * the character frozen holding one.
      */
     public boolean placingItem() {
-        return(this.placing != null);
+        Loader.Future<Plob> p = this.placing;
+        return((p != null) && p.done());
+    }
+
+    /**
+     * Put the thing being placed down, at a spot of our choosing.
+     *
+     * The ghost is entirely client-side and it belongs to the MOUSE: it is
+     * re-positioned from the cursor on every frame the cursor moves. So its own
+     * rc is not a number anyone else may build on — read it a frame later and it
+     * describes wherever the hand on the mouse happens to be pointing, which is
+     * not where the caller wanted anything put.
+     *
+     * The message therefore carries the caller's coordinates and the ghost is
+     * left alone. Nothing here touches the cursor, and nothing here depends on
+     * where it is.
+     *
+     * What this does add is waiting for the ghost to exist. The field is a
+     * future: it becomes non-null the instant the server says "start placing",
+     * which is before the object has loaded — and a placement sent into that gap
+     * is sent into nothing.
+     */
+    public boolean placeAt(Coord2d c, double angle) {
+        Loader.Future<Plob> p = this.placing;
+        if((p == null) || !p.done())
+            return(false);
+        wdgmsg("place", c.floor(posres),
+               (int)Math.round(angle * 32768 / Math.PI), 1, 0);
+        return(true);
+    }
+
+    /**
+     * What is under this screen point, and how the client would address it.
+     *
+     * Returns the very arguments a real click there would carry — which for a
+     * gob includes WHICH MESH was hit. That last number is the whole difference
+     * between taking a log off a cart and picking the cart up: the load sitting
+     * on it is not an object of its own, it is a mesh of the cart, and the only
+     * thing that knows which mesh is under a given pixel is the renderer.
+     *
+     * Blocking, because the hit test is answered by the render loop and a bot
+     * has nothing useful to do until it comes back. Null if nothing was hit or
+     * the answer did not arrive in time.
+     */
+    public Object[] probeAt(Coord sc, long timeoutMs) {
+	/* Never from inside the UI lock.
+	 *
+	 * The answer is delivered by the render thread, and Hittest.ckdone takes
+	 * synchronized(ui) before delivering it. A caller that already holds that
+	 * monitor -- anything running inside a widget tick -- therefore blocks
+	 * here until the timeout while the only thread that could wake it waits
+	 * for the lock the caller is sitting on. One probe costs the full
+	 * timeout; a sweep of a few hundred costs minutes, which is
+	 * indistinguishable from the client having hung.
+	 *
+	 * This is exactly detectable, so it is refused rather than documented.
+	 * Probe from a bot thread; a live UI reading has no business doing a
+	 * round trip in the first place. */
+	if(Thread.holdsLock(ui))
+	    return(null);
+	final Object[][] out = {null};
+	final boolean[] done = {false};
+	new Hittest(sc) {
+	    protected void hit(Coord pc, Coord2d mc, ClickData inf) {
+		synchronized(out) {
+		    out[0] = (inf == null) ? null : inf.clickargs();
+		    done[0] = true;
+		    out.notifyAll();
+		}
+	    }
+
+	    protected void nohit(Coord pc) {
+		synchronized(out) { done[0] = true; out.notifyAll(); }
+	    }
+	}.run();
+	long deadline = System.currentTimeMillis() + timeoutMs;
+	synchronized(out) {
+	    while(!done[0]) {
+		long left = deadline - System.currentTimeMillis();
+		if(left <= 0) return(null);
+		try { out.wait(left); } catch(InterruptedException e) { Thread.currentThread().interrupt(); return(null); }
+	    }
+	    return(out[0]);
+	}
+    }
+
+    /** Click a thing the probe found, exactly as a click there would. */
+    public void clickProbed(Coord sc, Coord2d mc, int button, Object[] args) {
+	Object[] msg = {sc, mc.floor(posres), button, 0};
+	wdgmsg("click", Utils.extend(msg, args));
     }
 
     /**
@@ -2449,6 +2563,13 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
 			ui.gui.minesweeperBot.receiveGoalCoord(mc);
 		    return;
 		}
+		/* Marking stays armed between clicks: several walls get vouched
+		 * for in a row, and the button is what turns it off again. */
+		if (haven.automated.MinesweeperBot.awaitingClearMark && clickb == 1) {
+		    if (ui.gui.minesweeperBot != null)
+			ui.gui.minesweeperBot.receiveClearMark(mc);
+		    return;
+		}
 		int modflags = ui.modflags();
 		if (OptWnd.overrideCursorItemWhenHoldingAltCheckBox.a && ui.gui != null && ui.gui.vhand != null && clickb == 1)
 			modflags = modflags & ~ 4;
@@ -2458,6 +2579,18 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
 		Long gobid = Long.valueOf((Integer) inf.clickargs()[1]);
 		Gob gob = glob.oc.getgob(gobid);
 			if(gob != null) {
+				// Which object a right-click was aimed at, so a flower
+				// menu answered a moment later can be attributed to it.
+				if(clickb == 3) {
+					try {
+						haven.automated.bots.Discoverer.noteClick(ui.gui, gob);
+					// Throwable, not RuntimeException. A class that fails to
+					// initialise throws an Error, and an Error escaping the
+					// click handler takes the UI thread down — which is a
+					// frozen client, not a logged bug. A watcher is never
+					// worth the game.
+					} catch(Throwable ignored) {}
+				}
 				if (OptWnd.clickThroughContainerDecalCheckBox.a && !ui.modctrl) {
 					try {
 						if ((gob.getres().name.contains("cupboard") || gob.getres().name.contains("chest")) && (int)args[2] == 3) {
@@ -2549,6 +2682,13 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
 		}
 		if(checkpointManager != null && checkpointManagerThread != null && clickb == 1){
 			checkpointManager.pauseIt();
+		}
+		// A left click means "not there, here" — so it cancels a Walk Here,
+		// exactly as it stops the pathfinder and the checkpoint manager above.
+		// On an object as well as on the ground: clicking a thing walks you to
+		// it, which is just as much a contradiction of a route in progress.
+		if (clickb == 1) {
+			haven.automated.movement.WalkHere.stopIfWalking(ui.gui);
 		}
 		// Smart Walk: a plain left click on bare ground (inf == null) becomes a
 		// long-distance BotWalker destination instead of a single move command.
@@ -3109,6 +3249,23 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
 		    if((plobpgran = Double.parseDouble(args[1])) < 0)
 			plobpgran = 0;
 		    Utils.setprefd("plobpgran", plobpgran);
+		}
+	    });
+	Console.setscmd("placesnap", new Console.Command() {
+		public void run(Console cons, String[] args) {
+		    if(args.length < 2) {
+			cons.out.printf("grab %.2f, dead zone %.2f (a tile is %.0f)%n", PlobSnap.capture, PlobSnap.deadzone, MCache.tilesz.x);
+			cons.out.println("last placement: " + PlobSnap.diag);
+			return;
+		    }
+		    if((PlobSnap.capture = Double.parseDouble(args[1])) < 0)
+			PlobSnap.capture = 0;
+		    Utils.setprefd("plobsnapdist", PlobSnap.capture);
+		    if(args.length > 2) {
+			if((PlobSnap.deadzone = Double.parseDouble(args[2])) < PlobSnap.capture)
+			    PlobSnap.deadzone = PlobSnap.capture;
+			Utils.setprefd("plobsnapdead", PlobSnap.deadzone);
+		    }
 		}
 	    });
 	Console.setscmd("placeangle", new Console.Command() {

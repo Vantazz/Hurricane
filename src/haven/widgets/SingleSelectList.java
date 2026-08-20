@@ -53,6 +53,21 @@ public class SingleSelectList<T> extends Widget {
         return (String) items.get(selectedIndex);
     }
 
+    /** Highlight this value, or nothing if it is not in the list. For
+     *  restoring a saved choice when the window is reopened. */
+    public void select(T value) {
+        selectedIndex = (value == null) ? -1 : items.indexOf(value);
+        if (selectedIndex >= 0) scrollTo(selectedIndex);
+    }
+
+    private void scrollTo(int index) {
+        int y = index * rowHeight;
+        if (y < scrollOffsetY) scrollOffsetY = y;
+        else if (y + rowHeight > scrollOffsetY + sz.y)
+            scrollOffsetY = (y + rowHeight) - sz.y;
+        clampScroll();
+    }
+
     @Override
     public void resize(Coord newSize) {
         super.resize(UI.scale(newSize));

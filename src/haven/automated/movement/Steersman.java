@@ -70,9 +70,26 @@ public class Steersman {
     public double carrotTiles = 4;
     /** Arrival tolerance. */
     public double arriveTolTiles = 2;
-    /** Hazard rings, in tiles: inside hard is refused, cost tapers out to soft. */
-    public double hardTiles = 8;
-    public double softTiles = 20;
+    /** Judge arrival by where the LOAD is, not the puller. For callers whose
+     *  errand is to put a cart somewhere rather than to go somewhere. */
+    public boolean arriveWithLoad = false;
+    /** Gobs that travel with the character — a shouldered load, say —
+     *  and so must not be planned around as though they stood still. */
+    public java.util.Set<Long> carried = new java.util.HashSet<>();
+    /**
+     * Hazard rings, in tiles: inside hard is refused, cost tapers out to soft.
+     *
+     * Eight tiles was chosen for a walker somebody was watching. A bot is not
+     * watched: it will stand chopping while a boar closes, and the cost of being
+     * wrong is not a detour, it is the character. An animal crosses eight tiles
+     * in a couple of seconds — less time than one replan — so the distance has
+     * to cover the reaction as well as the gap.
+     *
+     * Generous on purpose. Ground refused near an animal is ground worked later;
+     * ground entered beside one may be worked never.
+     */
+    public double hardTiles = 16;
+    public double softTiles = 40;
     /**
      * Never come to REST closer than this to a hazard.
      *
@@ -176,6 +193,90 @@ public class Steersman {
     private static final double FLEE_ENTER_PAST_HARD = 1.0;
     private static final double FLEE_EXIT_PAST_HARD = 5.0;
 
+    /**
+     * How near the nearest thing that could hurt us is, in tiles.
+     *
+     * Asked fresh, not read off the last plan. Bots spend most of their time NOT
+     * walking — chopping, waiting for a tree to fall, putting something down —
+     * and a danger check that only happens inside the walker guards them during
+     * precisely the moments they are least in danger.
+     *
+     * @return distance in tiles, or a large number when nothing is about.
+     */
+    public double dangerTiles() {
+        try {
+            Gob me = (gui.map == null) ? null : gui.map.player();
+            if (me == null) return Double.MAX_VALUE;
+            syncTunables();
+            return nearestHazardTiles(Hazards.collect(sources), me.rc);
+        } catch (RuntimeException e) {
+            return Double.MAX_VALUE;
+        }
+    }
+
+    /**
+     * How near something must be before a bot abandons what it is doing.
+     *
+     * Wider than the routing radius, because they answer different questions.
+     * The routing radius is ground a route may not cross — a line on a map, and
+     * a walker just outside it is fine, because it is already moving. A bot
+     * standing in the open with an axe is not moving, and by the time something
+     * reaches the edge of that same ring it is a second away.
+     *
+     * So: refuse to route within one ring, refuse to keep working within a
+     * larger one.
+     */
+    public double alarmTiles = 26;
+
+    /** Where the nearest danger is, so a caller can put ground between it and
+     *  themselves rather than guessing a direction. */
+    public Coord2d dangerAt() {
+        try {
+            Gob me = (gui.map == null) ? null : gui.map.player();
+            if (me == null) return null;
+            syncTunables();
+            Coord2d worst = null;
+            double near = Double.MAX_VALUE;
+            for (Hazard z : Hazards.collect(sources)) {
+                Coord2d c = z.centre();
+                if (c == null) continue;
+                double d = c.dist(me.rc);
+                if (d < near) { near = d; worst = c; }
+            }
+            return worst;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Is something close enough that whatever we are doing should stop? */
+    public boolean inDanger() {
+        return dangerTiles() < alarmTiles;
+    }
+
+    /**
+     * A point directly away from the nearest danger.
+     *
+     * Not routed and not checked against the map — deliberately. This is the
+     * answer for the case where the map has already said it has nothing to
+     * offer, and a refused click costs a tick while standing still costs
+     * whatever is walking towards us.
+     */
+    private Coord2d awayFrom(List<Hazard> hazards, Coord2d pos) {
+        Coord2d worst = null;
+        double near = Double.MAX_VALUE;
+        for (Hazard z : hazards) {
+            Coord2d c = z.centre();
+            if (c == null) continue;
+            double d = c.dist(pos);
+            if (d < near) { near = d; worst = c; }
+        }
+        if (worst == null) return null;
+        Coord2d away = pos.sub(worst);
+        if (away.abs() < 1e-6) away = new Coord2d(1, 0);
+        return pos.add(away.mul((hardTiles * TILE) / away.abs()));
+    }
+
     /** The two standard sources, kept so the public tunables stay live. */
     private final Hazards.Creatures creatures;
     private final Hazards.MarkedDanger marked;
@@ -275,7 +376,49 @@ public class Steersman {
                 }
                 goalMissingSince = 0;
 
-                if (pos.dist(dest) <= arriveTolTiles * TILE) {
+                // Who has to be there.
+                //
+                // Normally the character: "walk to the doorway" means put the
+                // character at the doorway, and a haul that stops with the load
+                // on the threshold has the puller standing inside the cave.
+                //
+                // But a walk whose whole purpose is to POSITION the load is
+                // asking about the load, and judging it by the character stops
+                // it a settling-distance short every time — the puller arrives,
+                // the cart is still trailing behind, and the caller who asked
+                // for a cart in a particular spot gets one somewhere near it.
+                // The haul planner aims the load at the goal and the progress
+                // check measures the load; this was the one place that did not.
+                Coord2d subject = pos;
+                double tol = arriveTolTiles * TILE;
+                if (arriveWithLoad && profile.cart != null) {
+                    Gob ld = gui.ui.sess.glob.oc.getgob(profile.cart.gobId);
+                    if (ld != null && ld.rc != null) subject = ld.rc;
+                    // Only as a floor against nonsense, not as the tolerance.
+                    //
+                    // This used to be the settling distance, on the reasoning
+                    // that a load cannot be parked closer than it settles. That
+                    // was true while the last leg walked the puller ONTO the
+                    // mark; it stopped being true once the puller walks past it
+                    // by exactly that distance, which puts the load on the mark
+                    // itself. Leaving the old floor in place means arriving two
+                    // tiles out and calling it done — which looks, fairly, like
+                    // no attempt at all.
+                    //
+                    // The puller walks to the spot and the load stops a settling
+                    // distance behind them — that is the mechanic, not a failure
+                    // of aim. Demanding the load land within half a tile of a
+                    // point therefore asks for something that cannot happen: the
+                    // character stands exactly on the spot, reports nought tiles
+                    // to go, and waits for a cart that is already as close as a
+                    // cart gets.
+                    //
+                    // So the tolerance is at least the settling distance. Where
+                    // the load ends up is then a fact to plan around rather than
+                    // a target to insist on.
+                    tol = Math.max(tol, TILE * 0.75);
+                }
+                if (subject.dist(dest) <= tol) {
                     if (confirmArrival(pos, dest)) {
                         stop();
                         status("Arrived.");
@@ -350,8 +493,23 @@ public class Steersman {
 
     private boolean wasTowing = false;
     private boolean towHolding = false;
+
+    /** Is the character carrying something on their shoulder? */
+    private boolean handsFull() {
+        try {
+            Gob me = (gui.map == null) ? null : gui.map.player();
+            return me != null && me.getPoses().contains("banzai");
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
     /** The load is gone and cannot be fetched from here. */
     private boolean towGone = false;
+    /** Attempts made to shove clear of our own load on this walk. */
+    private int pushes = 0;
+    private static final int MAX_PUSHES = 4;
+    /** Near enough that walking there needs no plan. */
+    private static final double ARRIVED_ENOUGH = 1.5 * TILE;
     private long lostCart = 0;
     private long lastLiftAt = 0;
     private long missingSince = 0;
@@ -386,6 +544,16 @@ public class Steersman {
 
     private Coord2d towRecovery(Coord2d pos) {
         towHolding = false;
+        // Not while we are carrying something.
+        //
+        // Fetching a load means walking to it and taking hold of it, and a pair
+        // of hands already holding a log cannot take hold of anything. So the
+        // whole errand is futile before it starts — and it is worse than futile,
+        // because it abandons what we were doing to go and stand next to a cart
+        // clicking at it. Asked to put a log down in the delivery area, the
+        // character instead walks off to the cart and tries to pick that up,
+        // which is exactly as sensible as it sounds.
+        if (handsFull()) { wasTowing = false; lostCart = 0; return null; }
         if (profile.cart != null) {
             // Towing (again). Anything we were chasing is now in hand.
             wasTowing = true;
@@ -694,6 +862,21 @@ public class Steersman {
         lastNear = near;
         boolean drifted = (fieldGobs >= 0) && Math.abs(near - fieldGobs) > FIELD_DRIFT;
 
+        // A moving animal makes the field out of date, whatever the plan says.
+        //
+        // Hazards are baked into the haul field as no-go ground when it is
+        // gathered, and it is gathered only when a plan is replaced — which, now
+        // that plans are followed to the end, can be many seconds. For a fence
+        // that is fine. For a boar it means hauling a cart along a route drawn
+        // around where the boar used to be, and noticing only when it is close
+        // enough to flee from.
+        //
+        // Where the dangerous things are is part of what the field describes, so
+        // their having moved makes it stale exactly as our own having moved does.
+        long beastMark = hazardMark(pos);
+        boolean beastsMoved = (hazardsAt != beastMark);
+        hazardsAt = beastMark;
+
         // Never two searches at once. One is already answering this question.
         boolean stale = !solving && !settled && !arriving && (stray
             || drifted
@@ -916,7 +1099,31 @@ public class Steersman {
             // else. No guard needed, and none wanted: a guard here could only
             // report failure, and failure here means "arrived but blocked",
             // which is not a thing.
-            if (haulDone) return aim;
+            if (haulDone) {
+                // Walk PAST the goal, by exactly the distance the load trails.
+                //
+                // This is where a cart fails to arrive where it was sent, and it
+                // is arithmetic rather than routing. The haul planner aims the
+                // LOAD at the goal and stops when it is near enough; the last
+                // leg is then the character walking the remainder themselves —
+                // and walking to the goal puts the CHARACTER on it, with the
+                // load stopped a settling distance behind. Every call that asks
+                // for a cart in a particular place gets one a settle short of
+                // it, every time, and no amount of re-asking moves it: the
+                // character is already standing exactly where it was told.
+                //
+                // The load ends up where the puller finishes, less the settle.
+                // So finish that much further on and the load lands on the mark.
+                if (arriveWithLoad) {
+                    Gob ld = gui.ui.sess.glob.oc.getgob(cart.gobId);
+                    if (ld != null && ld.rc != null) {
+                        Coord2d d = aim.sub(ld.rc);
+                        if (d.abs() > 1e-6)
+                            return aim.add(d.mul(cart.settle / d.abs()));
+                    }
+                }
+                return aim;
+            }
             return null;
         }
 
@@ -1227,6 +1434,29 @@ public class Steersman {
      * them reversals, which is the erratic shuffling and not any confusion about
      * where to go.
      */
+    /**
+     * A cheap signature of where the dangerous things are.
+     *
+     * Rounded to whole tiles, so ordinary jitter does not force a replan while a
+     * real move does. Only what is near enough to matter is counted.
+     */
+    private long hazardMark(Coord2d pos) {
+        long h = 1;
+        try {
+            for (Hazard z : Hazards.collect(sources)) {
+                Coord2d c = z.centre();
+                if (c == null || c.dist(pos) > cartPlanRange + (softTiles * TILE)) continue;
+                h = (h * 31) + Math.round(c.x / TILE);
+                h = (h * 31) + Math.round(c.y / TILE);
+            }
+        } catch (RuntimeException e) {
+            return hazardsAt;                   // unreadable: not a change
+        }
+        return h;
+    }
+
+    private long hazardsAt = 0;
+
     private boolean offPlan(Coord2d loadAt) {
         if (planLine == null || planLine.size() < 2) return false;
         double best = Double.MAX_VALUE;
@@ -1397,6 +1627,50 @@ public class Steersman {
      * contain the target — and true means anything else, including "too far away
      * to say". Only the negative is worth acting on.
      */
+    /**
+     * The nearest ground one can actually stand on to a target.
+     *
+     * A pure addition; nothing already here behaves differently for it.
+     *
+     * Callers routinely hand over a point they have never checked — the middle
+     * of a marked rectangle, say, which is very often inside the object the
+     * rectangle was marked for. No route to a point inside furniture can exist,
+     * so asking for one burns the whole no-route timer and then reports the
+     * objective unreachable. This is the same snapping {@link #reachableNow}
+     * already does internally before judging; it simply was not available to
+     * anything that wanted to walk there.
+     *
+     * @return standable ground, or the target unchanged if it is already
+     *         standable, outside the local window, or nothing better is near.
+     */
+    public Coord2d standableNear(Coord2d target, int withinCells) {
+        Gob me = (gui.map == null) ? null : gui.map.player();
+        if (me == null || target == null) return target;
+        MCache mc = gui.map.glob.map;
+        if (nav == null || nav.radiusTiles != localRadiusTiles)
+            nav = new Nav(mc, localRadiusTiles);
+        List<Gob> gobs;
+        try {
+            gobs = Utils.getAllGobs(gui);
+        } catch (Loading l) {
+            return target;
+        }
+        syncTunables();
+        profile = MoveProfile.detect(gui);
+        nav.rebuild(me.rc, gobs, gui.map.plgob, Hazards.collect(sources), penalties,
+                    false, profile);
+        int start = freeStart(nav, me.rc, 6);
+        int cell = nav.cellAt(target);
+        if (cell < 0) return target;             // outside the window; leave it be
+        if (!nav.blocked(cell)) return target;   // already fine
+        int free = (start < 0) ? nav.nearestFree(cell, withinCells)
+                               : nav.nearestFreeFrom(start, cell, withinCells);
+        if (free < 0) free = nav.nearestFree(cell, withinCells);
+        if (free < 0) return target;
+        Coord2d at = nav.world(free);
+        return (at == null) ? target : at;
+    }
+
     public boolean reachableNow(Coord2d target) {
         Gob me = (gui.map == null) ? null : gui.map.player();
         if (me == null || target == null) return true;
@@ -1464,6 +1738,7 @@ public class Steersman {
         planReached = false;
         planLeft = -1;
         planMovedAt = 0;
+        pushes = 0;
         cartAim = null;
         // Whose "no" it was matters. Held across a reset it answers for a
         // destination nobody asked about: the next leg heads somewhere entirely
@@ -1505,6 +1780,7 @@ public class Steersman {
 
         syncTunables();
         List<Hazard> hazards = Hazards.collect(sources);
+        MoveDebug.hazards(hazards);
         boolean dry = fleeing && dryFlee;
 
         List<Gob> gobs;
@@ -1517,6 +1793,8 @@ public class Steersman {
         // up or drop a cart mid-walk, and the footprint has to follow.
         profile = MoveProfile.detect(gui);
         profile = profile.plusIgnore(standingOnPortal(pos, gobs));
+        // Anything the caller carries moves with us and is not scenery.
+        if (!carried.isEmpty()) profile = profile.plusIgnore(carried);
 
         // Where the load is, published before any decision is taken. It is an
         // observation, not a conclusion, and it must not stop being reported
@@ -1555,12 +1833,36 @@ public class Steersman {
         nav.rebuild(pos, gobs, gui.map.plgob, hazards, penalties, dry,
                     profile.withLoadSolid());
 
-        int start = nav.nearestFree(nav.cellAt(pos), 6);
+        // Where we plan FROM has to be on our side of the wall too.
+        //
+        // nearestFree rings outward and takes the first unblocked cell, with no
+        // regard for whether it can be reached from where we are standing.
+        // Pressed against a cupboard or a wall — exactly where a bot ends up
+        // after walking to something to use it — that is frequently the cell on
+        // the far side. Every route is then planned from a pocket we are not in,
+        // which is why the reachable count comes back tiny and every candidate
+        // goal reads as sealed off.
+        //
+        // freeStart spreads over free ground only, so its answer is always
+        // somewhere we could walk from, and it is identical to nearestFree
+        // whenever the cell we occupy is not blocked. The cart path has used it
+        // for this reason for some time; the on-foot path never got it.
+        int start = freeStart(nav, pos, 6);
         if (start < 0) {
             // Boxed in entirely — usually an animal standing on us. Hold; the
             // next rebuild sees it move.
+            //
+            // Said with the numbers behind it. "Enclosed" on its own has cost
+            // several evenings: the character is plainly standing in the open,
+            // so it reads as the walker being broken, when every time it has
+            // been a radius charged against the wrong thing. The two clearances
+            // say which — room from the ground, and room from objects — and the
+            // profile says what each is being measured against.
             stop();
-            status("Enclosed — waiting for a way out");
+            status(String.format(
+                "Enclosed — waiting for a way out (%s; room here: %.1f from terrain, "
+                + "%.1f from objects)",
+                profile, nav.clearanceAt(pos), nav.objectClearanceAt(pos)));
             return null;
         }
 
@@ -1606,9 +1908,30 @@ public class Steersman {
         if (fleeing) {
             int refuge = nav.refuge(start, 12_000);
             if (refuge < 0) {
-                stop();
-                status("Cornered — holding");
-                return null;
+                // No refuge in the window is not a reason to wait.
+                //
+                // "Cornered" was written for a pen with one exit — hold still,
+                // the walker cannot help. It now fires for a quite different
+                // reason: the keep-out is wide enough to cover the whole window,
+                // so every cell scores as dangerous and none qualifies as
+                // refuge. Standing still is then the one response guaranteed to
+                // be wrong, because the thing being avoided is walking towards
+                // us.
+                //
+                // Away is always a direction, whatever the grid thinks. Straight
+                // out from whatever is nearest, and ask again next tick from
+                // further off — by which time the window has moved with us and
+                // may contain somewhere better.
+                Coord2d bolt = awayFrom(hazards, pos);
+                if (bolt == null) {
+                    stop();
+                    status("Cornered — holding");
+                    return null;
+                }
+                steer(bolt);
+                status(String.format("Running — %s is %.0f tiles off",
+                                     nearestLabel(hazards, pos), nearest));
+                return progressCheck(pos, dest, true);
             }
             aim = nav.world(refuge);
             status(String.format("Avoiding %s — moving clear", nearestLabel(hazards, pos)));
@@ -1776,6 +2099,24 @@ public class Steersman {
             int hg = nav.nearestFree(nav.cellAt(wp), 8);
             if (hg < 0) hg = nav.cellAt(wp);
             Nav.Path hp = (hs < 0 || hg < 0) ? null : nav.route(hs, hg, 40_000);
+
+            // An empty route means two different things.
+            //
+            // Usually: there is no way through, and holding still is right.
+            // Sometimes: there is nowhere to go, because the place we are
+            // routing to is the place we are standing — the route is empty
+            // for the happiest possible reason. Treating those alike is a
+            // character standing in fifteen tiles of open grass announcing
+            // that it cannot find a way to its own feet, for as long as
+            // anyone watches.
+            //
+            // A pulling spot within a step of us needs no route. Take the step.
+            if ((hp == null || !hp.any()) && pos.dist(wp) <= ARRIVED_ENOUGH) {
+                steer(wp);
+                status(String.format("Hauling — %.0f tiles to go (%d moves, %d obstacles)",
+                                     pos.dist(dest) / TILE, moves.size(), cartObstacles));
+                return progressCheck(pos, dest, true);
+            }
             if (hp == null || !hp.any()) {
                 // Nowhere to set off from, which normally means wedged — the
                 // cart on one side, something solid on the other, in a gap the
@@ -1785,8 +2126,20 @@ public class Steersman {
                 // drawn from has not moved either.
                 //
                 // The load is the half of the wedge we own. Push off it.
+                // Pushing off only counts while it is achieving something.
+                //
+                // The manoeuvre assumes the cart is the thing pinning us and
+                // that stepping away from it frees us. When that is true it
+                // works in one or two goes. When it is not — pinned between the
+                // cart and something else, or given a destination we are already
+                // standing on — it produces a click that is refused, and asking
+                // again produces the same refused click, twice a second, for as
+                // long as anyone lets it.
+                //
+                // It is a nudge, not a strategy: a handful of attempts, and then
+                // the ordinary stuck handling gets to have its say instead.
                 Gob ld = gui.ui.sess.glob.oc.getgob(profile.cart.gobId);
-                if (ld != null) {
+                if (ld != null && ++pushes <= MAX_PUSHES) {
                     Coord2d off = pos.sub(ld.rc);
                     if (off.abs() < 1e-6) off = Coord2d.sc(ld.a + (Math.PI / 2), 1);
                     steer(ld.rc.add(off.mul(profile.cart.standOff() / off.abs())));
@@ -1803,7 +2156,15 @@ public class Steersman {
             return progressCheck(pos, dest, true);
         }
 
-        int goalCell = nav.nearestFree(nav.cellAt(aim), 8);
+        // A stand-in for a blocked goal has to be on OUR side of what blocks it.
+        //
+        // The aim is frequently inside something — the middle of an area marked
+        // for the cupboards standing in it is inside a cupboard — and a plain
+        // ring scan for free ground happily lands behind that cupboard, in a
+        // pocket with no route to it. Hence "no way through here" two tiles from
+        // an objective with a clear approach.
+        int goalCell = nav.nearestFreeFrom(start, nav.cellAt(aim), 8);
+        if (goalCell < 0) goalCell = nav.nearestFree(nav.cellAt(aim), 8);
         if (goalCell < 0) goalCell = nav.cellAt(aim);
         Nav.Path path = nav.route(start, goalCell, 40_000);
 
@@ -1914,7 +2275,8 @@ public class Steersman {
             Set<Coord> walls = Structures.blocked(gobs, pos, globalWallRadiusTiles,
                                                   gui.map.plgob, profile.ignore);
             TilePlan plan = TilePlan.plan(mc, pos.floor(MCache.tilesz), goalTile,
-                                          hazards, penalties, false, 30_000, walls);
+                                          hazards, penalties, false, 30_000, walls,
+                                          profile.afloat);
             globalPath = plan.tiles;
             globalGoalTile = goalTile;
             globalAt = now;
@@ -2039,7 +2401,25 @@ public class Steersman {
         // beats a long illegal one; the character gets round the corner in two
         // moves instead of none.
         if (along != null) return along;
-        return (los != null) ? los : last;
+        if (los != null) return los;
+
+        // Nothing on the route can be seen from here — so take the FIRST step of
+        // it, not the last.
+        //
+        // Returning the far end was a straight-line click at the destination
+        // with no regard for what is between, which is precisely what routing
+        // exists to avoid. It only happens when the line of sight test fails
+        // from where we stand, and the commonest reason for that is standing
+        // inside something: a body carrying a log is inside the log's own
+        // hitbox, so every sight line begins blocked and every point on the
+        // route is rejected. The walker then abandons the route it just drew and
+        // walks at the goal through a cart.
+        //
+        // The first cell of a route is adjacent and free by construction. It
+        // cannot be a bad click, and it makes progress; the next tick asks
+        // again from somewhere the view is not obstructed by ourselves.
+        for (int c : path.cells) return nav.world(c);
+        return last;
     }
 
     // ── Output ───────────────────────────────────────────────────────────────

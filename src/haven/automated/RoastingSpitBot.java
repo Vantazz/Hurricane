@@ -56,7 +56,16 @@ public class RoastingSpitBot extends Window implements Runnable {
                         } catch (Loading l) {
                         }
                         if (res != null) {
-                            if (res.name.equals("gfx/terobjs/pow")) {
+                            // The fireplace, never the hearth fire.
+                            //
+                            // Both are gfx/terobjs/pow, so a plain resource
+                            // match picks whichever is nearer — and this bot's
+                            // own error message has always said "Fireplace",
+                            // which is what a roasting spit goes on. The hearth
+                            // is the fast-travel point and has no business in a
+                            // cooking loop. Told apart by ownership; see
+                            // Gobs.isFireplace.
+                            if (haven.automated.bot.Gobs.isFireplace(gob)) {
                                 if (AUtils.gobHasOverlay(gob, roastingSpitOverlayName)){
                                     if (distFromPlayer < maxDistance && (theObject == null || distFromPlayer < theObject.rc.dist(plc))) {
                                         theObject = gob;
