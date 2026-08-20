@@ -543,6 +543,30 @@ public class Mining {
         return true;
     }
 
+    /**
+     * Opening a wall can leave a boulder standing on the new floor.
+     *
+     * It is a gob, not terrain, so the tile reads as perfectly walkable while
+     * the router cannot get through it -- which shows up as the walk failing
+     * over and over on a tile one step away.
+     */
+    public String boulderRes = "gfx/terobjs/bumlings/";
+
+    /** The boulder sitting on this tile, or null. */
+    public Gob boulderAt(Coord tile) {
+        OCache oc = gui.ui.sess.glob.oc;
+        List<Gob> snap = new ArrayList<>();
+        synchronized(oc) { for(Gob g : oc) snap.add(g); }
+        for(Gob g : snap) {
+            try {
+                Resource res = g.getres();
+                if((res != null) && res.name.startsWith(boulderRes) && g.rc.floor(tilesz).equals(tile))
+                    return g;
+            } catch(Loading ignored) {}
+        }
+        return null;
+    }
+
     // ── the log ──────────────────────────────────────────────────────────────
 
     /** Where the per-tile record goes. Set by the bot; System.out if left alone. */

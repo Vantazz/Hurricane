@@ -120,6 +120,15 @@ public class Miner extends Bot {
         Coord stand = standFor(wall, walkable);
         if (stand == null) { shelve(wall, "nowhere to stand"); return true; }
 
+        // What the decision was made on, before anything moves.
+        trace(cave.picture(wall, "CHOSEN, before walking (standing at " + stand.x + "," + stand.y + ")"));
+
+        // Opening a wall can leave a boulder on the new floor. It is a gob, so
+        // the tile still reads walkable while the router cannot get through it
+        // -- which looks exactly like the walk mysteriously failing one step
+        // short, over and over.
+        if (!clearBoulder(stand)) { shelve(wall, "a boulder is in the way and would not shift"); return true; }
+
         // Walking off mid-action cancels it, and a wall left half-dug reads
         // from out here exactly like one that would not go at all.
         wait.idle(gui);
@@ -148,6 +157,34 @@ public class Miner extends Bot {
             return true;
         }
         return true;
+    }
+
+    /** The petal that breaks up a boulder. A guess, so it is one edit and it is logged. */
+    public String boulderOption = "Chip";
+
+    /**
+     * Get any boulder off a tile.
+     *
+     * @return true if the tile is clear of boulders afterwards.
+     */
+    private boolean clearBoulder(Coord tile) throws InterruptedException {
+        Gob b = cave.boulderAt(tile);
+        if (b == null) return true;
+        status("Chipping the boulder on " + tile.x + "," + tile.y);
+        trace("boulder " + haven.automated.bot.Gobs.name(b) + " on " + tile.x + "," + tile.y);
+        for (int tries = 0; (tries < 3) && !stopping(); tries++) {
+            check();
+            if (cave.boulderAt(tile) == null) return true;
+            walkBeside(b);
+            if (!act.pickIfOffered(b, boulderOption)) {
+                warn("the boulder menu did not offer '" + boulderOption
+                     + "' -- set Miner.boulderOption to whatever it does offer");
+                return false;
+            }
+            // Chipping takes several bars, like mining. Gone is gone.
+            wait.until(() -> cave.boulderAt(tile) == null, 60000);
+        }
+        return cave.boulderAt(tile) == null;
     }
 
     private void shelve(Coord wall, String reason) {
