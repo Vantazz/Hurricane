@@ -176,6 +176,33 @@ public class Act {
         return b.toString();
     }
 
+    /**
+     * What this thing actually offers, by name.
+     *
+     * For the case where a petal name was a guess and the guess was wrong.
+     * Reporting "it did not offer X" without saying what it <i>did</i> offer
+     * leaves the reader with no way forward but another round trip, which is
+     * precisely the debugging loop the house rule about printing live values
+     * exists to prevent.
+     *
+     * Raises the menu and closes it again, so it is safe to call purely to
+     * look. Returns an empty list if nothing came up.
+     */
+    public java.util.List<String> options(Gob g) throws InterruptedException {
+        java.util.List<String> names = new java.util.ArrayList<>();
+        rightClick(g);
+        FlowerMenu[] found = new FlowerMenu[1];
+        if(!wait.until(() -> (found[0] = menu()) != null))
+            return names;
+        FlowerMenu m = found[0];
+        if(m.opts != null) {
+            for(FlowerMenu.Petal p : m.opts)
+                if((p != null) && (p.name != null)) names.add(p.name);
+        }
+        m.choose(null);
+        return names;
+    }
+
     public FlowerMenu menu() {
         try {
             for (FlowerMenu m : gui.ui.root.children(FlowerMenu.class)) return m;

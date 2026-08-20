@@ -51,7 +51,7 @@ public class MinesweeperBot extends Window implements Runnable {
      * Walls the operator has vouched for, kept here rather than in the bot so
      * that marking can be done before the first start and survives a stop.
      */
-    public final haven.automated.bot.SeedStore seeds = haven.automated.bot.SeedStore.get();
+    public final haven.automated.bot.CaveMemory seeds = haven.automated.bot.CaveMemory.get();
     private TextEntry goalXEntry, goalYEntry;
 
     public MinesweeperBot(GameUI gui) {
@@ -99,14 +99,26 @@ public class MinesweeperBot extends Window implements Runnable {
             "marked and no mine support in range it has no safe first move and will say so " +
             "rather than gamble.}", UI.scale(320));
 
-        add(new Button(UI.scale(100), "Forget marks") {
+        Widget forgetBtn = add(new Button(UI.scale(100), "Forget marks") {
             public void click() {
-                seeds.clear();
+                seeds.clear(haven.automated.bot.CaveMemory.MARK);
                 Miner m = miner;
                 if (m != null) m.cave.seeds.clear();
                 setStatus("Forgot every mark.");
             }
         }, markBtn.pos("ur").adds(5, 0));
+
+        // Kept apart from the marks on purpose: after a bad build there is
+        // every reason to throw away what the bot worked out and no reason at
+        // all to throw away what you vouched for by hand.
+        add(new Button(UI.scale(120), "Forget learned") {
+            public void click() {
+                seeds.clearLearned();
+                Miner m = miner;
+                if (m != null) m.cave.forget();
+                setStatus("Forgot every zero, bomb and dust reading. Marks kept.");
+            }
+        }, forgetBtn.pos("ur").adds(5, 0));
 
         goalLabel = add(new Label("Goal: not set"), UI.scale(10, 90));
         seedLabel = add(new Label("Marked clear: 0"), UI.scale(10, 108));
@@ -171,7 +183,7 @@ public class MinesweeperBot extends Window implements Runnable {
     @Override
     public void tick(double dt) {
         super.tick(dt);
-        if (seedLabel != null) seedLabel.settext("Marked clear: " + seeds.size());
+        if (seedLabel != null) seedLabel.settext("Marked clear: " + seeds.count(haven.automated.bot.CaveMemory.MARK));
         if (markBtn != null && !awaitingClearMark)
             markBtn.change("Mark clear tiles");
         Miner m = miner;
@@ -205,20 +217,20 @@ public class MinesweeperBot extends Window implements Runnable {
     /** A world click while marking: vouch for that wall tile. */
     public void receiveClearMark(Coord2d worldCoord) {
         Coord tc = worldCoord.floor(tilesz);
-        if (seeds.marked(gui, tc)) {     // clicking a marked tile takes the mark back
-            seeds.remove(gui, tc);
+        if (seeds.has(gui, haven.automated.bot.CaveMemory.MARK, tc)) {     // clicking a marked tile takes the mark back
+            seeds.forget(gui, haven.automated.bot.CaveMemory.MARK, tc); seeds.flush();
             Miner m = miner;
             if (m != null) m.cave.unseed(tc);
             setStatus("Unmarked " + tc.x + "," + tc.y);
             return;
         }
-        if (!seeds.add(gui, tc)) {
+        if (!seeds.put(gui, haven.automated.bot.CaveMemory.MARK, tc)) {
             setStatus("That grid is not loaded -- cannot mark there.");
             return;
         }
         Miner m = miner;
         if (m != null) m.cave.seed(tc);
-        setStatus("Marked " + tc.x + "," + tc.y + " clear (" + seeds.size() + " total, saved)");
+        setStatus("Marked " + tc.x + "," + tc.y + " clear (" + seeds.count(haven.automated.bot.CaveMemory.MARK) + " total, saved)");
     }
 
     public void receiveGoalCoord(Coord2d worldCoord) {

@@ -45,6 +45,8 @@ public class Miner extends Bot {
     public int reachLimit = 200;
     /** Tiles the router may be off by and still count as standing next to the wall. */
     public double standTol = 0.4;
+    /** Go and eat below this much energy; go and drink below this much stamina. */
+    public double minEnergy = 0.25, minStamina = 0.35;
 
     public Miner(GameUI gui, Coord goal) {
         super(gui, "Miner");
@@ -67,6 +69,17 @@ public class Miner extends Bot {
             while (!stopping()) {
                 check();
                 if (safe.fleeIfNeeded()) continue;
+                // Mining is hard labour and burns both. Doing this here is the
+                // whole point of the bot being able to run unattended -- having
+                // to stop it to drink loses everything it had worked out.
+                if (!upkeep.ensureEnergy(minEnergy)) {
+                    fail("out of energy and nothing to eat -- set a food area in Bot Needs");
+                    break;
+                }
+                if (!upkeep.ensureStamina(minStamina)) {
+                    fail("out of stamina and nothing to drink -- set a water area in Bot Needs");
+                    break;
+                }
                 if (!round()) break;
                 if (!progress.saw(shape())) {
                     fail("nothing changed for " + progress.idleRounds() + " rounds — " + why());
@@ -121,7 +134,7 @@ public class Miner extends Bot {
         if (stand == null) { shelve(wall, "nowhere to stand"); return true; }
 
         // What the decision was made on, before anything moves.
-        trace(cave.picture(wall, "CHOSEN, before walking (standing at " + stand.x + "," + stand.y + ")"));
+        cave.showBoard(wall, "CHOSEN, before walking (standing at " + stand.x + "," + stand.y + ")");
 
         // Opening a wall can leave a boulder on the new floor. It is a gob, so
         // the tile still reads walkable while the router cannot get through it
@@ -177,9 +190,20 @@ public class Miner extends Bot {
             if (cave.boulderAt(tile) == null) return true;
             walkBeside(b);
             if (!act.pickIfOffered(b, boulderOption)) {
-                warn("the boulder menu did not offer '" + boulderOption
-                     + "' -- set Miner.boulderOption to whatever it does offer");
-                return false;
+                // The name was a guess. Say what it does offer rather than
+                // only what it does not, and take the option if there is
+                // exactly one -- an unambiguous menu needs no guess at all.
+                java.util.List<String> opts = act.options(b);
+                if (opts.size() == 1) {
+                    warn("boulder offers '" + opts.get(0) + "', not '" + boulderOption
+                         + "' -- using it and remembering that");
+                    boulderOption = opts.get(0);
+                    if (!act.pickIfOffered(b, boulderOption)) return false;
+                } else {
+                    fail("the boulder menu offers " + opts + ", none of them '" + boulderOption
+                         + "' -- set Miner.boulderOption to the right one");
+                    return false;
+                }
             }
             // Chipping takes several bars, like mining. Gone is gone.
             wait.until(() -> cave.boulderAt(tile) == null, 60000);

@@ -127,17 +127,17 @@ public class Mining {
      */
     public final Set<Coord> seeds = ConcurrentHashMap.newKeySet();
 
-    /** Where the marks actually live: grid-relative, on disk, across relogs. */
-    public SeedStore store = SeedStore.get();
+    /** Everything learned, grid-relative, on disk, across stops and relogs. */
+    public CaveMemory memory = CaveMemory.get();
 
     public void seed(Coord tc) {
         seeds.add(tc);
-        if(store != null) store.add(gui, tc);
+        if(memory != null) { memory.put(gui, CaveMemory.MARK, tc); memory.flush(); }
     }
 
     public void unseed(Coord tc) {
         seeds.remove(tc);
-        if(store != null) store.remove(gui, tc);
+        if(memory != null) { memory.forget(gui, CaveMemory.MARK, tc); memory.flush(); }
     }
 
     public Mining(GameUI gui) {
@@ -147,6 +147,11 @@ public class Mining {
     public int at(Coord tc) {
         Integer s = state.get(tc);
         return (s == null) ? UNKNOWN : s;
+    }
+
+    /** Keep a fact that cannot be worked out again later. */
+    private void remember(String kind, Coord tc, int value) {
+        if(memory != null) memory.put(gui, kind, tc, value);
     }
 
     private void set(Coord tc, int s, String why) {
@@ -333,7 +338,7 @@ public class Mining {
             for (Clue c : new ArrayList<>(kb)) {
                 if (c.tiles.isEmpty() || c.mines < 0 || c.mines > c.tiles.size()) { kb.remove(c); continue; }
                 if (c.mines == c.tiles.size()) {
-                    for (Coord t : c.tiles) if (at(t) != MINE) { set(t, MINE, null); settled++; changed = true; }
+                    for (Coord t : c.tiles) if (at(t) != MINE) { set(t, MINE, null); remember(CaveMemory.BOMB, t, 0); settled++; changed = true; }
                     kb.remove(c);
                 } else if (c.mines == 0) {
                     for (Coord t : c.tiles) if (at(t) != SAFE) {
@@ -355,7 +360,7 @@ public class Mining {
                     int dm = b.mines - a.mines;
                     if (dm < 0 || dm > diff.size()) continue;
                     if (dm == diff.size()) {
-                        for (Coord t : diff) if (at(t) != MINE) { set(t, MINE, null); settled++; changed = true; }
+                        for (Coord t : diff) if (at(t) != MINE) { set(t, MINE, null); remember(CaveMemory.BOMB, t, 0); settled++; changed = true; }
                     } else if (dm == 0) {
                         for (Coord t : diff) if (at(t) != SAFE) {
                             set(t, SAFE, "deduced"); settled++; changed = true;
@@ -452,13 +457,17 @@ public class Mining {
         // Re-resolve the operator marks every pass: they are stored against a
         // grid id, so the live tile they name changes whenever the server
         // re-seats the coordinate space.
-        if(store != null) {
+        Map<Coord, Integer> zeros = Collections.emptyMap();
+        if(memory != null) {
             seeds.clear();
-            seeds.addAll(store.here(gui));
+            seeds.addAll(memory.here(gui, CaveMemory.MARK).keySet());
+            zeros = memory.here(gui, CaveMemory.ZERO);
+            // Bombs are remembered outright: re-deriving them needs the dust
+            // that condemned them, and dust does not last.
+            for(Coord tc : memory.here(gui, CaveMemory.BOMB).keySet())
+                set(tc, MINE, null);
         }
-        Set<Coord> cleared = new HashSet<>();
-        for (Map.Entry<Coord, String> e : because.entrySet())
-            if ("cleared by a zero".equals(e.getValue())) cleared.add(e.getKey());
+
 
         int n = 0;
         for (int dx = -radius; dx <= radius; dx++) {
@@ -468,7 +477,7 @@ public class Mining {
                 if (floor(tc)) { set(tc, OPEN, null); continue; }
                 if (!rock(tc)) continue;                       // cannot say: leave it alone
                 String why = reading(seeds.contains(tc), at(tc) == MINE,
-                                     supported(tc, sup), cleared.contains(tc));
+                                     supported(tc, sup), zeros.containsKey(tc));
                 if (WAS_MINE.equals(why)) continue;            // dangerous stays dangerous
                 set(tc, (why == null) ? UNKNOWN : SAFE, why);
             }
@@ -493,9 +502,12 @@ public class Mining {
         }
 
         dust.clear();
+        // Readings seen in past sessions first, then anything on screen now.
+        if(memory != null) dust.putAll(memory.here(gui, CaveMemory.DUST));
         dust.putAll(readDust());
         for (Coord d : dust.keySet()) set(d, OPEN, null);
         solve(clues(dust));
+        if(memory != null) memory.flush();
     }
 
     /**
@@ -527,6 +539,9 @@ public class Mining {
             Integer num = readDust().get(mined);
             if (num != null) {
                 dust.put(mined, num);
+                // Dust despawns on a client-side timer, so a number seen now is
+                // gone in a few minutes but stays true about the rock. Keep it.
+                remember(CaveMemory.DUST, mined, num);
                 solve(clues(dust));
             }
             return true;
@@ -539,7 +554,11 @@ public class Mining {
             if (at(nb) == OPEN || !rock(nb)) continue;
             if (at(nb) == MINE && !supported(nb, sup)) continue;   // a known mine outranks a zero
             set(nb, SAFE, "cleared by a zero");
+            // The absence that cleared this was visible once, for a few
+            // seconds. Nothing can re-derive it later, so it has to be kept.
+            remember(CaveMemory.ZERO, nb, 0);
         }
+        if (memory != null) memory.flush();
         return true;
     }
 
@@ -574,6 +593,22 @@ public class Mining {
 
     /** Every tile opened this session, newest last, for the window to show. */
     public final List<String> journal = Collections.synchronizedList(new ArrayList<String>());
+
+    private String lastBoard = null;
+
+    /**
+     * Print the board, but only when it is not the one already on screen.
+     *
+     * Two pictures three milliseconds apart saying the same thing is noise
+     * that buries the one that changed.
+     */
+    public void showBoard(Coord centre, String when) {
+        String body = picture(centre, "");
+        if(body.equals(lastBoard))
+            return;
+        lastBoard = body;
+        say(picture(centre, when));
+    }
 
     private void say(String s) {
         journal.add(s);
@@ -726,7 +761,6 @@ public class Mining {
         MenuGrid.Pagina pag = minePagina();
         if (pag == null) return false;
 
-        say(picture(wall, "BEFORE opening"));
         long by = System.currentTimeMillis() + wallTimeoutMs;
         int issued = 0;
         try {
@@ -747,7 +781,7 @@ public class Mining {
             AUtils.rightClick(gui);
         }
         boolean read = sweep(wall, wait);
-        say(picture(wall, read ? "AFTER opening" : "AFTER (unreadable -- nothing concluded)"));
+        showBoard(wall, read ? "AFTER opening" : "AFTER (unreadable -- nothing concluded)");
         return read;
     }
 
