@@ -30,6 +30,21 @@ public class MiningCheck extends Check {
         eq("empty sdt is not dust", Mining.dustNumber(Mining.DUST, new byte[0]), null);
         eq("no resource is not dust", Mining.dustNumber(null, sdt(30)), null);
 
+        section("both overlay mills are recognised");
+        // The one that got a character killed. Server-sent gob overlays carry
+        // OCache.OlSprite; client-added ones carry Sprite.Mill.FromRes. They
+        // are identical in shape with no common supertype, so code checking
+        // for one silently never matches the other -- and dust comes on the
+        // one that was being missed.
+        haven.Indir<haven.Resource> ind = () -> { throw new haven.Loading("no client here"); };
+        haven.OCache.OlSprite server = new haven.OCache.OlSprite(ind, sdt(90));
+        haven.Sprite.Mill.FromRes client = new haven.Sprite.Mill.FromRes(ind, sdt(90));
+        eq("server overlay: sdt reachable", haven.Overlays.sdt(server)[0], (byte) 90);
+        eq("client overlay: sdt reachable", haven.Overlays.sdt(client)[0], (byte) 90);
+        yes("server overlay: resource reachable", haven.Overlays.res(server) == ind);
+        yes("client overlay: resource reachable", haven.Overlays.res(client) == ind);
+        eq("a mill carrying neither says so", haven.Overlays.res(owner -> null), null);
+
         section("clues built from a reading");
         Mining m = new Mining(null);
         m.state.put(c(4, 4), Mining.OPEN);

@@ -133,9 +133,10 @@ public class PlobSnap {
     }
 
     private static Indir<Resource> olres(Gob.Overlay ol) {
-	if(ol.sm instanceof Sprite.Mill.FromRes)
-	    return(((Sprite.Mill.FromRes)ol.sm).res);
-	return(null);
+	/* Both mills, via Overlays: a ghost's own decorations come as FromRes,
+	 * but anything the server hung on the gob comes as OlSprite, and this
+	 * checked only the first. */
+	return(Overlays.res(ol));
     }
 
     /**

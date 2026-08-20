@@ -33,6 +33,7 @@ whole round of work has already been lost to it.
 ./Build-Dev.bat        # -> build/hafen.jar
 ./Run-Tests.bat        # -> the checks in src/haven/checks
 ./Merge-Update.bat     # -> fetch, merge origin/master, build, deploy
+./Deploy.bat           # -> copy the build to the game folder
 ```
 
 `BUILD SUCCESSFUL` appears more than once in the output; check for
@@ -78,11 +79,21 @@ does, hooking `UI.NewWidget.run`/`UI.AddWidget.run` and matching on the class
 name. Fail soft; a fork does not get to insist on the shape of a server
 resource.
 
-Related trap: `Gob.Overlay.spr` is built lazily from its `Sprite.Mill`, so it is
-null for the first moments after an overlay arrives. Read an overlay's identity
-from `Sprite.Mill.FromRes` (resource name and sdt bytes) rather than from its
-sprite. Believing a null `spr` is what caused the mining cave-ins — see the
-notes on `bot/Mining`.
+Related trap, and it has two halves that each cost a character:
+
+`Gob.Overlay.spr` is built lazily from its `Sprite.Mill`, so it is null for the
+first moments after an overlay arrives — exactly when anything reacting to a new
+overlay looks at it. Read the identity from the mill, not the sprite.
+
+But **there are two mills of identical shape and no common supertype**:
+`OCache.OlSprite` for overlays the *server* puts on a gob (cave dust, most of
+what a bot watches), and `Sprite.Mill.FromRes` for ones the *client* adds via
+`Gob.addol(res, sdt)`. Checking for one silently never matches the other. The
+mining bot handled only `FromRes`, so every real dust overlay fell through to
+the null sprite, read as "no dust", and marked eight walls safe that were not.
+
+Always go through **`haven.Overlays`** (`res`, `sdt`, `name`), which knows both.
+Never write `instanceof Sprite.Mill.FromRes` in new code.
 
 ## House rules
 

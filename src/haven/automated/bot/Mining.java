@@ -173,16 +173,12 @@ public class Mining {
      */
     public static Integer dustNumber(Gob.Overlay ol) {
         if (ol == null) return null;
-        try {
-            if (ol.sm instanceof Sprite.Mill.FromRes) {
-                Sprite.Mill.FromRes fr = (Sprite.Mill.FromRes) ol.sm;
-                Resource r = fr.res.get();
-                return dustNumber((r == null) ? null : r.name, fr.sdt);
-            }
-        } catch (Loading ignored) {
-            // Resource still loading: fall through to the sprite, which may
-            // already be built if this overlay has been around a while.
-        }
+        // Via Overlays, because there are two mills of identical shape and
+        // dust comes on the one this used to miss -- see that class.
+        String name = Overlays.name(ol);
+        if (name != null) return dustNumber(name, Overlays.sdt(ol));
+        // Cannot say from the mill: no resource, or still loading. The sprite
+        // may nonetheless be built if the overlay has been around a while.
         if (ol.spr instanceof Cavein) return ((Cavein) ol.spr).number;
         return null;
     }

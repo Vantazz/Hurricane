@@ -60,14 +60,8 @@ call "%~dp0Build-Dev.bat"
 if errorlevel 1 ( echo Build failed - the merge is committed, fix the build & exit /b 1 )
 
 echo [6/6] Deploying to the game folder...
-if not exist "%GAME_DIR%" ( echo Game folder %GAME_DIR% not found & exit /b 1 )
-if exist "%GAME_DIR%\hafen.jar" copy /y "%GAME_DIR%\hafen.jar" "%GAME_DIR%\hafen.jar.bak" >nul
-if exist "%GAME_DIR%\hitboxes.db" (
-    echo Deleting stale hitboxes.db...
-    del /f /q "%GAME_DIR%\hitboxes.db"
-)
-copy /y "%DEV_JAR%" "%GAME_DIR%\hafen.jar" >nul
-xcopy /s /y /q "%~dp0res\customclient" "%GAME_DIR%\res\customclient\" >nul
+call "%~dp0Deploy.bat"
+if errorlevel 1 ( echo Merge and build are done; deploy once the client is closed. & exit /b 1 )
 
 echo.
 echo Done. Your changes are on top of the latest upstream, built and deployed.
