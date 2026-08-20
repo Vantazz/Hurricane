@@ -49,6 +49,7 @@ public class Miner extends Bot {
     public Miner(GameUI gui, Coord goal) {
         super(gui, "Miner");
         this.cave = new Mining(gui);
+        this.cave.log = this::trace;
         this.goal = goal;
     }
 

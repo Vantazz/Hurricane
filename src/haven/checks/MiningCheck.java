@@ -46,15 +46,32 @@ public class MiningCheck extends Check {
         eq("a mill carrying neither says so", haven.Overlays.res(owner -> null), null);
 
         section("clues built from a reading");
-        Mining m = new Mining(null);
-        m.state.put(c(4, 4), Mining.OPEN);
-        m.state.put(c(5, 4), Mining.SAFE);
         Map<Coord, Integer> one = new HashMap<>();
         one.put(c(5, 5), 1);
+
+        Mining m = new Mining(null);
+        m.state.put(c(4, 4), Mining.OPEN);              // floor: definitely not a bomb
+        m.state.put(c(5, 4), Mining.SAFE);
+        m.because.put(c(5, 4), "cleared by a zero");    // proven not a bomb
         List<Mining.Clue> kb = m.clues(one);
         eq("one clue", kb.size(), 1);
-        eq("settled neighbours dropped", kb.get(0).tiles.size(), 6);
+        eq("floor and proven-clear neighbours dropped", kb.get(0).tiles.size(), 6);
         eq("bombs still to find", kb.get(0).mines, 1);
+
+        // Safe to dig is NOT the same as proven not a bomb. A supported wall is
+        // safe because the roof is held up, which says nothing about whether it
+        // counts toward this number -- discounting it under-counts the bombs
+        // left to find, and that is the direction that clears tiles wrongly.
+        Mining ms = new Mining(null);
+        ms.state.put(c(4, 4), Mining.OPEN);
+        ms.state.put(c(5, 4), Mining.SAFE);
+        ms.because.put(c(5, 4), "supported");
+        eq("a supported wall stays in the count", ms.clues(one).get(0).tiles.size(), 7);
+        Mining mk = new Mining(null);
+        mk.state.put(c(4, 4), Mining.OPEN);
+        mk.state.put(c(5, 4), Mining.SAFE);
+        mk.because.put(c(5, 4), "you marked it");
+        eq("so does one you marked", mk.clues(one).get(0).tiles.size(), 7);
 
         Mining m2 = new Mining(null);
         m2.state.put(c(4, 4), Mining.MINE);

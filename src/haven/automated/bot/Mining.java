@@ -127,8 +127,18 @@ public class Mining {
      */
     public final Set<Coord> seeds = ConcurrentHashMap.newKeySet();
 
-    public void seed(Coord tc) { seeds.add(tc); }
-    public void unseed(Coord tc) { seeds.remove(tc); }
+    /** Where the marks actually live: grid-relative, on disk, across relogs. */
+    public SeedStore store = SeedStore.get();
+
+    public void seed(Coord tc) {
+        seeds.add(tc);
+        if(store != null) store.add(gui, tc);
+    }
+
+    public void unseed(Coord tc) {
+        seeds.remove(tc);
+        if(store != null) store.remove(gui, tc);
+    }
 
     public Mining(GameUI gui) {
         this.gui = gui;
@@ -269,8 +279,10 @@ public class Mining {
             int known = 0;
             for (Coord n : around8(e.getKey())) {
                 int s = at(n);
-                if (s == MINE) known++;
-                else if (s != OPEN && s != SAFE) unknown.add(n);
+                if (s == MINE) { known++; continue; }
+                if (s == OPEN) continue;                 // already floor: not a bomb
+                if (s == SAFE && provenClear(n)) continue;
+                unknown.add(n);                          // includes supported and marked walls
             }
             int left = e.getValue() - known;
             if (!unknown.isEmpty() && left >= 0) {
@@ -279,6 +291,23 @@ public class Mining {
             }
         }
         return kb;
+    }
+
+    /**
+     * Is this wall <i>proven not to be a bomb</i>, as opposed to merely safe to dig?
+     *
+     * Not the same question as {@link #mineable}, and conflating them is
+     * unsound. A supported wall is safe to dig because the roof is held up, and
+     * a marked wall is safe because the operator says so -- neither is evidence
+     * about whether it counts toward a neighbour's dust number. Discounting
+     * those from a clue under-counts the bombs still to find, which is the
+     * direction that clears tiles it should not.
+     *
+     * Only a zero and a deduction actually prove the tile is not a bomb.
+     */
+    private boolean provenClear(Coord tc) {
+        String why = because.get(tc);
+        return "cleared by a zero".equals(why) || "deduced".equals(why);
     }
 
     /**
@@ -307,7 +336,11 @@ public class Mining {
                     for (Coord t : c.tiles) if (at(t) != MINE) { set(t, MINE, null); settled++; changed = true; }
                     kb.remove(c);
                 } else if (c.mines == 0) {
-                    for (Coord t : c.tiles) if (at(t) != SAFE) { set(t, SAFE, "deduced"); settled++; changed = true; }
+                    for (Coord t : c.tiles) if (at(t) != SAFE) {
+                        set(t, SAFE, "deduced"); settled++; changed = true;
+                        say("    deduced clear: " + t.x + "," + t.y + " (a clue of "
+                            + c.tiles.size() + " tiles had all its bombs accounted for)");
+                    }
                     kb.remove(c);
                 }
             }
@@ -324,7 +357,10 @@ public class Mining {
                     if (dm == diff.size()) {
                         for (Coord t : diff) if (at(t) != MINE) { set(t, MINE, null); settled++; changed = true; }
                     } else if (dm == 0) {
-                        for (Coord t : diff) if (at(t) != SAFE) { set(t, SAFE, "deduced"); settled++; changed = true; }
+                        for (Coord t : diff) if (at(t) != SAFE) {
+                            set(t, SAFE, "deduced"); settled++; changed = true;
+                            say("    deduced clear: " + t.x + "," + t.y + " (subset rule)");
+                        }
                     } else {
                         Clue nc = new Clue(diff, dm);
                         if (!kb.contains(nc) && !extra.contains(nc)) extra.add(nc);
@@ -413,6 +449,13 @@ public class Mining {
      */
     public void scan(Coord centre, int radius) {
         List<Gob> sup = supports();
+        // Re-resolve the operator marks every pass: they are stored against a
+        // grid id, so the live tile they name changes whenever the server
+        // re-seats the coordinate space.
+        if(store != null) {
+            seeds.clear();
+            seeds.addAll(store.here(gui));
+        }
         Set<Coord> cleared = new HashSet<>();
         for (Map.Entry<Coord, String> e : because.entrySet())
             if ("cleared by a zero".equals(e.getValue())) cleared.add(e.getKey());
@@ -477,7 +520,10 @@ public class Mining {
             return false;
         }
         set(mined, OPEN, null);
+        long t0 = System.currentTimeMillis();
         if (wait.until(() -> dustAt(mined), dustWindowMs)) {
+            say("    dust at " + mined.x + "," + mined.y + " after "
+                + (System.currentTimeMillis() - t0) + "ms -- nothing cleared by absence");
             Integer num = readDust().get(mined);
             if (num != null) {
                 dust.put(mined, num);
@@ -486,6 +532,8 @@ public class Mining {
             return true;
         }
         // Waited the whole window with the tile open and saw nothing.
+        say("    no dust at " + mined.x + "," + mined.y + " after " + dustWindowMs
+            + "ms -- clearing its 8 neighbours");
         List<Gob> sup = supports();
         for (Coord nb : around8(mined)) {
             if (at(nb) == OPEN || !rock(nb)) continue;
@@ -493,6 +541,74 @@ public class Mining {
             set(nb, SAFE, "cleared by a zero");
         }
         return true;
+    }
+
+    // ── the log ──────────────────────────────────────────────────────────────
+
+    /** Where the per-tile record goes. Set by the bot; System.out if left alone. */
+    public java.util.function.Consumer<String> log = System.out::println;
+
+    /** Every tile opened this session, newest last, for the window to show. */
+    public final List<String> journal = Collections.synchronizedList(new ArrayList<String>());
+
+    private void say(String s) {
+        journal.add(s);
+        while(journal.size() > 400) journal.remove(0);
+        if(log != null) log.accept(s);
+    }
+
+    private static char glyph(int st) {
+        switch(st) {
+        case OPEN: return '.';
+        case SAFE: return 'S';
+        case MINE: return 'X';
+        default:   return '?';
+        }
+    }
+
+    /**
+     * The rock around a tile, as a 5x5 picture with the reason for every
+     * cleared wall spelled out.
+     *
+     * Printed either side of every swing. When something clears a wall it
+     * should not have, the only useful question is which reading did it, and
+     * that is answerable in one glance here instead of by re-deriving the whole
+     * board afterwards. '.' floor, 'S' cleared, 'X' bomb, '?' unknown.
+     */
+    public String picture(Coord centre, String when) {
+        List<String> out = new ArrayList<>();
+        out.add("mine " + when + " " + centre.x + "," + centre.y);
+        for(int dy = -2; dy <= 2; dy++) {
+            StringBuilder row = new StringBuilder("    ");
+            for(int dx = -2; dx <= 2; dx++) {
+                Coord tc = centre.add(dx, dy);
+                char g = glyph(at(tc));
+                row.append(((dx == 0) && (dy == 0)) ? ("[" + g + "]") : (" " + g + " "));
+            }
+            out.add(row.toString());
+        }
+        // Every cleared wall in view, and why -- the part that matters when a
+        // clearing looks wrong.
+        int cleared = 0;
+        for(int dy = -2; dy <= 2; dy++) {
+            for(int dx = -2; dx <= 2; dx++) {
+                Coord tc = centre.add(dx, dy);
+                if(at(tc) != SAFE)
+                    continue;
+                cleared++;
+                out.add("      " + tc.x + "," + tc.y + " clear: " + because.getOrDefault(tc, "?"));
+            }
+        }
+        if(cleared == 0)
+            out.add("      nothing cleared in view");
+        // And the readings driving any deduction.
+        List<String> ds = new ArrayList<>();
+        for(Map.Entry<Coord, Integer> e : dust.entrySet()) {
+            if((Math.abs(e.getKey().x - centre.x) <= 3) && (Math.abs(e.getKey().y - centre.y) <= 3))
+                ds.add(e.getKey().x + "," + e.getKey().y + "=" + e.getValue());
+        }
+        out.add("      dust in view: " + (ds.isEmpty() ? "none" : String.join(" ", ds)));
+        return String.join(System.lineSeparator(), out);
     }
 
     // ── swinging ─────────────────────────────────────────────────────────────
@@ -586,6 +702,7 @@ public class Mining {
         MenuGrid.Pagina pag = minePagina();
         if (pag == null) return false;
 
+        say(picture(wall, "BEFORE opening"));
         long by = System.currentTimeMillis() + wallTimeoutMs;
         int issued = 0;
         try {
@@ -605,7 +722,9 @@ public class Mining {
         } finally {
             AUtils.rightClick(gui);
         }
-        return sweep(wall, wait);
+        boolean read = sweep(wall, wait);
+        say(picture(wall, read ? "AFTER opening" : "AFTER (unreadable -- nothing concluded)"));
+        return read;
     }
 
     public static List<Coord> around8(Coord c) {

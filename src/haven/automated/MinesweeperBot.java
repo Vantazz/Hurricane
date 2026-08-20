@@ -51,7 +51,7 @@ public class MinesweeperBot extends Window implements Runnable {
      * Walls the operator has vouched for, kept here rather than in the bot so
      * that marking can be done before the first start and survives a stop.
      */
-    public final Set<Coord> seeds = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    public final haven.automated.bot.SeedStore seeds = haven.automated.bot.SeedStore.get();
     private TextEntry goalXEntry, goalYEntry;
 
     public MinesweeperBot(GameUI gui) {
@@ -104,6 +104,7 @@ public class MinesweeperBot extends Window implements Runnable {
                 seeds.clear();
                 Miner m = miner;
                 if (m != null) m.cave.seeds.clear();
+                setStatus("Forgot every mark.");
             }
         }, markBtn.pos("ur").adds(5, 0));
 
@@ -128,7 +129,6 @@ public class MinesweeperBot extends Window implements Runnable {
 
     private void startMiner() {
         Miner m = new Miner(gui, goalTile);
-        m.cave.seeds.addAll(seeds);
         m.statusSink = this::setStatus;
         miner = m;
         tileStates = m.cave.state;
@@ -205,16 +205,20 @@ public class MinesweeperBot extends Window implements Runnable {
     /** A world click while marking: vouch for that wall tile. */
     public void receiveClearMark(Coord2d worldCoord) {
         Coord tc = worldCoord.floor(tilesz);
-        if (seeds.remove(tc)) {          // clicking a marked tile takes the mark back
+        if (seeds.marked(gui, tc)) {     // clicking a marked tile takes the mark back
+            seeds.remove(gui, tc);
             Miner m = miner;
             if (m != null) m.cave.unseed(tc);
             setStatus("Unmarked " + tc.x + "," + tc.y);
             return;
         }
-        seeds.add(tc);
+        if (!seeds.add(gui, tc)) {
+            setStatus("That grid is not loaded -- cannot mark there.");
+            return;
+        }
         Miner m = miner;
         if (m != null) m.cave.seed(tc);
-        setStatus("Marked " + tc.x + "," + tc.y + " clear");
+        setStatus("Marked " + tc.x + "," + tc.y + " clear (" + seeds.size() + " total, saved)");
     }
 
     public void receiveGoalCoord(Coord2d worldCoord) {
