@@ -90,7 +90,7 @@ public class Mining {
      * everything the "no dust means all clear" reading concludes rests on
      * having waited long enough to be sure, so it is generous on purpose.
      */
-    public int dustWindowMs = 4000;
+    public int dustWindowMs = 750;
 
     /* There is deliberately no switch for how much inference to trust.
      *
@@ -461,7 +461,21 @@ public class Mining {
         if(memory != null) {
             seeds.clear();
             seeds.addAll(memory.here(gui, CaveMemory.MARK).keySet());
-            zeros = memory.here(gui, CaveMemory.ZERO);
+            // A tile that opened with no dust clears its eight neighbours --
+            // unless dust has since been seen on it, which means the original
+            // reading was wrong and the clearing is withdrawn.
+            Map<Coord, Integer> seen = memory.here(gui, CaveMemory.DUST);
+            Map<Coord, Integer> zsrc = memory.here(gui, CaveMemory.ZERO);
+            Map<Coord, Integer> z = new HashMap<>();
+            for(Coord src : zsrc.keySet()) {
+                if(seen.containsKey(src) || dustAt(src)) {
+                    say("    withdrawing the clearing from " + src.x + "," + src.y
+                        + " -- dust has since been seen there");
+                    continue;
+                }
+                for(Coord nb : around8(src)) z.put(nb, 0);
+            }
+            zeros = z;
             // Bombs are remembered outright: re-deriving them needs the dust
             // that condemned them, and dust does not last.
             for(Coord tc : memory.here(gui, CaveMemory.BOMB).keySet())
@@ -554,10 +568,13 @@ public class Mining {
             if (at(nb) == OPEN || !rock(nb)) continue;
             if (at(nb) == MINE && !supported(nb, sup)) continue;   // a known mine outranks a zero
             set(nb, SAFE, "cleared by a zero");
-            // The absence that cleared this was visible once, for a few
-            // seconds. Nothing can re-derive it later, so it has to be kept.
-            remember(CaveMemory.ZERO, nb, 0);
         }
+        // Kept against the tile that OPENED, not against the eight it cleared.
+        // That way the record stays checkable: if dust ever turns up on this
+        // tile after all, it stops clearing anything, and the eight go back to
+        // unknown by themselves on the next pass. Recording the conclusion
+        // instead of the observation would have made a missed dust permanent.
+        remember(CaveMemory.ZERO, mined, 0);
         if (memory != null) memory.flush();
         return true;
     }
@@ -703,7 +720,7 @@ public class Mining {
      * action does not restart anything — it <i>cancels</i> the mining that was
      * already happening, and the cancellation then reads as another stop.
      */
-    public int idleGraceMs = 2500;
+    public int idleGraceMs = 9000;
 
     /** Is the character visibly working right now? */
     private boolean working() {
@@ -719,16 +736,25 @@ public class Mining {
      * @return true if the wall is gone.
      */
     private boolean untilGone(Coord wall, Wait wait, long by) throws InterruptedException {
-        long idleSince = -1;
+        long lastBusy = System.currentTimeMillis();
+        int bars = 0;
+        boolean barUp = false;
         while (System.currentTimeMillis() <= by) {
             if (wait.until(() -> floor(wall), 200)) return true;
+            // Count bars rather than trusting any one instant. A wall is many
+            // bars with real gaps between them, and a gap is not a stop.
+            boolean nowBar = (gui.prog != null);
+            if (nowBar && !barUp) bars++;
+            barUp = nowBar;
             if (working()) {
-                idleSince = -1;
+                lastBusy = System.currentTimeMillis();
                 continue;
             }
-            long now = System.currentTimeMillis();
-            if (idleSince < 0) idleSince = now;
-            else if (now - idleSince >= idleGraceMs) return false;
+            if (System.currentTimeMillis() - lastBusy >= idleGraceMs) {
+                say("    stopped on " + wall.x + "," + wall.y + " after " + bars
+                    + " bar(s), idle " + idleGraceMs + "ms with the wall still up");
+                return false;
+            }
         }
         return floor(wall);
     }
@@ -767,7 +793,12 @@ public class Mining {
             while (!floor(wall)) {
                 if (issued >= maxRestarts || System.currentTimeMillis() > by) return false;
                 issued++;
-                AUtils.rightClick(gui);
+                // No right-click here. It cancels whatever is running, and if
+                // the idle read above was wrong that cancels the very mining
+                // this is trying to continue -- which is how a wall gets
+                // restarted forever and never finishes.
+                if (issued > 1)
+                    say("    re-issuing on " + wall.x + "," + wall.y + " (attempt " + issued + ")");
                 pag.button().use(new MenuGrid.Interaction());
                 if (!gui.map.botMineSelectTile(wall, 3000)) return false;
                 // It may never start, or the wall may go before anything is
