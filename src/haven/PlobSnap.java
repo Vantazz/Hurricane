@@ -289,13 +289,13 @@ public class PlobSnap {
     }
 
     /** Is this tile solid rock? Taken as an argument so the face search can be tested off a synthetic map. */
-    interface Rock {
+    public interface Rock {
 	boolean at(int along, int across);
     }
 
     /* The face search itself, in axis-local terms: `along` runs down the axis
      * being snapped, `across` down the other one. */
-    static double faceaxis(Rock rock, double lo, double hi, double olo, double ohi,
+    public static double faceaxis(Rock rock, double lo, double hi, double olo, double ohi,
 			   double free, double reach, double gap) {
 	double ts = MCache.tilesz.x;
 	int oa = (int)Math.floor(olo / ts), ob = (int)Math.floor(ohi / ts);

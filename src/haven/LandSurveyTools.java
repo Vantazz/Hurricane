@@ -106,10 +106,10 @@ public class LandSurveyTools {
     }
 
     /** What one levelling pass did. */
-    static class Result {
-	final int n, z, lo, hi;
+    public static class Result {
+	public final int n, z, lo, hi;
 
-	Result(int n, int z, int lo, int hi) {
+	public Result(int n, int z, int lo, int hi) {
 	    this.n = n; this.z = z; this.lo = lo; this.hi = hi;
 	}
     }
@@ -122,12 +122,12 @@ public class LandSurveyTools {
      * own Idle handler takes before handing a selection to its mover. A null
      * selection (a zero-area drag clears it) means the whole survey.
      */
-    static Area vsel(Area varea, Area sel) {
+    public static Area vsel(Area varea, Area sel) {
 	return((sel == null) ? varea : Area.corn(sel.ul, sel.br.add(1, 1)));
     }
 
     /** Ground height at a vertex. The live one throws Loading while the map is still streaming in. */
-    interface Ground {
+    public interface Ground {
 	double z(Coord vc);
     }
 
@@ -139,7 +139,7 @@ public class LandSurveyTools {
      * loading under part of the selection aborts the whole pass rather than
      * leaving the plan half-changed.
      */
-    static Result ground(Area varea, float[] wz, int[] dz, Area vsel, Ground g, float gran) {
+    public static Result ground(Area varea, float[] wz, int[] dz, Area vsel, Ground g, float gran) {
 	int[] nz = new int[varea.area()];
 	boolean[] set = new boolean[varea.area()];
 	int n = 0, lo = Integer.MAX_VALUE, hi = Integer.MIN_VALUE;
@@ -166,7 +166,7 @@ public class LandSurveyTools {
     }
 
     /** Flatten every node of vsel to the average of what they are set to now. */
-    static Result level(Area varea, float[] wz, int[] dz, Area vsel) {
+    public static Result level(Area varea, float[] wz, int[] dz, Area vsel) {
 	long sum = 0;
 	int n = 0, lo = Integer.MAX_VALUE, hi = Integer.MIN_VALUE;
 	for(Coord vc : vsel) {

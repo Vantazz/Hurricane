@@ -1,0 +1,95 @@
+package haven.checks;
+
+import haven.Coord;
+import haven.automated.bot.Mining;
+
+import java.util.*;
+
+/**
+ * Cave-in safety: {@link Mining}.
+ *
+ * This is the one suite here where a failure means a dead character rather
+ * than a cosmetic bug, so it is worth being fussy about. The rule the old bot
+ * got wrong was not the reasoning but the <i>reading</i> — see the class notes
+ * on Mining — and the first section below pins that reading down.
+ */
+public class MiningCheck extends Check {
+    public String name() { return "Mining cave-in safety"; }
+
+    private static byte[] sdt(int str) { return new byte[]{(byte) str, 0, 0, 0}; }
+    private static Coord c(int x, int y) { return new Coord(x, y); }
+
+    public void run() throws Exception {
+        section("the dust number, decoded from the overlay sdt");
+        // Cavein does: str = sdt.uint8(); number = round(str / 30.0)
+        eq("str 30 -> 1", Mining.dustNumber(Mining.DUST, sdt(30)), 1);
+        eq("str 60 -> 2", Mining.dustNumber(Mining.DUST, sdt(60)), 2);
+        eq("str 240 -> 8", Mining.dustNumber(Mining.DUST, sdt(240)), 8);
+        eq("the high byte stays unsigned", Mining.dustNumber(Mining.DUST, sdt(200)), 7);
+        eq("another resource is not dust", Mining.dustNumber("gfx/fx/eq", sdt(30)), null);
+        eq("empty sdt is not dust", Mining.dustNumber(Mining.DUST, new byte[0]), null);
+        eq("no resource is not dust", Mining.dustNumber(null, sdt(30)), null);
+
+        section("clues built from a reading");
+        Mining m = new Mining(null);
+        m.state.put(c(4, 4), Mining.OPEN);
+        m.state.put(c(5, 4), Mining.SAFE);
+        Map<Coord, Integer> one = new HashMap<>();
+        one.put(c(5, 5), 1);
+        List<Mining.Clue> kb = m.clues(one);
+        eq("one clue", kb.size(), 1);
+        eq("settled neighbours dropped", kb.get(0).tiles.size(), 6);
+        eq("bombs still to find", kb.get(0).mines, 1);
+
+        Mining m2 = new Mining(null);
+        m2.state.put(c(4, 4), Mining.MINE);
+        List<Mining.Clue> kb2 = m2.clues(one);
+        eq("a known bomb is counted, not re-guessed", kb2.get(0).tiles.size(), 7);
+        eq("...and the remainder drops", kb2.get(0).mines, 0);
+
+        section("deduction, both directions");
+        Mining m3 = new Mining(null);
+        for (Coord n : Mining.around8(c(5, 5))) m3.state.put(n, Mining.OPEN);
+        m3.state.put(c(6, 6), Mining.UNKNOWN);
+        m3.solve(m3.clues(one));
+        eq("the cornered tile is a bomb", m3.at(c(6, 6)), Mining.MINE);
+
+        Mining m4 = new Mining(null);
+        for (Coord n : Mining.around8(c(5, 5))) m4.state.put(n, Mining.OPEN);
+        m4.state.put(c(6, 6), Mining.UNKNOWN);
+        Map<Coord, Integer> zero = new HashMap<>();
+        zero.put(c(5, 5), 0);
+        m4.solve(m4.clues(zero));
+        eq("a fully accounted-for clue clears its tiles", m4.at(c(6, 6)), Mining.SAFE);
+
+        Mining m5 = new Mining(null);
+        List<Mining.Clue> pair = new ArrayList<>(Arrays.asList(
+            new Mining.Clue(new HashSet<>(Arrays.asList(c(1, 1), c(1, 2))), 1),
+            new Mining.Clue(new HashSet<>(Arrays.asList(c(1, 1), c(1, 2), c(1, 3))), 2)));
+        m5.solve(pair);
+        eq("the subset rule finds the bomb in the difference", m5.at(c(1, 3)), Mining.MINE);
+        eq("and leaves the shared tiles alone", m5.at(c(1, 1)), Mining.UNKNOWN);
+
+        section("which reading clears a wall, and in what order");
+        // seeded, knownBomb, supported, zeroCleared
+        eq("nothing known -> stays unknown", Mining.reading(false, false, false, false), null);
+        eq("a support clears it", Mining.reading(false, false, true, false), "supported");
+        eq("a zero clears it", Mining.reading(false, false, false, true), "cleared by a zero");
+        eq("a known bomb survives a later zero", Mining.reading(false, true, false, true), Mining.WAS_MINE);
+        eq("a known bomb survives a support", Mining.reading(false, true, true, false), Mining.WAS_MINE);
+        eq("what you marked outranks a bomb deduction", Mining.reading(true, true, false, false), "you marked it");
+        eq("...and outranks everything else", Mining.reading(true, false, true, true), "you marked it");
+
+        section("nothing unproven is ever dug");
+        Mining m6 = new Mining(null);
+        m6.state.put(c(0, 0), Mining.SAFE);
+        yes("a proven wall is mineable", m6.mineable(c(0, 0)));
+        boolean refused = true;
+        for (int st : new int[]{Mining.UNKNOWN, Mining.MINE, Mining.OPEN}) {
+            m6.state.put(c(3, 3), st);
+            if (m6.mineable(c(3, 3))) refused = false;
+        }
+        no("a tile never seen is mineable", m6.mineable(c(9, 9)));
+        verdict("unknown, bomb and floor are all refused", refused);
+    }
+}

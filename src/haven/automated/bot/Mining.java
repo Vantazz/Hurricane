@@ -382,7 +382,7 @@ public class Mining {
         }
     }
 
-    static final String WAS_MINE = "#mine";
+    public static final String WAS_MINE = "#mine";
 
     /**
      * Which reading, if any, clears one wall tile -- the provenance string, or
@@ -395,7 +395,7 @@ public class Mining {
      * readings, so a tile that deduction has condemned is not quietly cleared
      * again by a later zero.
      */
-    static String reading(boolean seeded, boolean known, boolean supported, boolean zeroCleared) {
+    public static String reading(boolean seeded, boolean known, boolean supported, boolean zeroCleared) {
         if (seeded) return "you marked it";
         if (known) return WAS_MINE;
         if (supported) return "supported";

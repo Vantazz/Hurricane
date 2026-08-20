@@ -19,16 +19,70 @@ the server, noticing an animal — none of that is about any particular job. It
 goes in `automated/movement/`, `automated/world/` or `automated/bot/`. A bot file
 should read as a description of a job and contain nothing else.
 
+## This tree, and the stale copy of it
+
+The live project is **`%USERPROFILE%\Desktop\Hurricane\`**. There is a second,
+months-old copy at `%USERPROFILE%\Hurricane\` that looks identical and
+compiles perfectly well — editing it changes nothing you run. Tell them apart by
+`.git`, this file, `.vscode/` and `Release/`, which only the real one has. A
+whole round of work has already been lost to it.
+
 ## Building
 
 ```
 ./Build-Dev.bat        # -> build/hafen.jar
+./Run-Tests.bat        # -> the checks in src/haven/checks
+./Merge-Update.bat     # -> fetch, merge origin/master, build, deploy
 ```
 
 `BUILD SUCCESSFUL` appears more than once in the output; check for
 `.java:NNN: error` before believing it. Verifying a change means confirming it in
 the source **and** in the compiled class — an edit script that silently failed
 its assertions will still produce a successful build of the old code.
+
+## Checks
+
+`src/haven/checks/` holds plain-`main` checks over the logic that can be
+exercised without a client — geometry, arithmetic, precedence rules. No JUnit,
+nothing to fetch. `Run-Tests.bat` runs them all against the last build; add one
+by subclassing `Check` and putting it in `Check.ALL`.
+
+They exist because the next person here is likely an AI with no memory of why a
+number is what it is, and a failing check is the cheapest way to say "that
+mattered". They do **not** cover bot behaviour, which is only really provable in
+game.
+
+## Much of the UI is not in this tree
+
+Windows like Land Survey arrive from the server as Java bytecode inside a
+`.res`, so there is no source here to edit and no type to compile against.
+`etc/unres.py` unpacks one:
+
+```
+python etc/unres.py <file.res> <outdir>
+```
+
+Preloaded resources are in `lib/ext/hafen-res.jar`; everything else is in the
+runtime cache under `%APPDATA%\Haven and Hearth\data\` with hashed filenames, so
+find one by content (`grep -rl "urvey" .`). A `src` layer is readable Java, a
+`code` layer is a class file, and `codeentry` names the entry point. Run `javap`
+over the result before reflecting against it — the source dump tells you what a
+field is called, the bytecode proves it.
+
+Two ways to change one. A file in this tree's `res/` shadows the server's copy,
+because `Resource.remote()` chains to `Resource.local()` whose first source is
+the client's own `res/` folder — but that pins private copies of *every* class
+in that resource against all future revisions of it. Usually better: leave the
+resource alone and patch the live widget from outside, as `LandSurveyTools`
+does, hooking `UI.NewWidget.run`/`UI.AddWidget.run` and matching on the class
+name. Fail soft; a fork does not get to insist on the shape of a server
+resource.
+
+Related trap: `Gob.Overlay.spr` is built lazily from its `Sprite.Mill`, so it is
+null for the first moments after an overlay arrives. Read an overlay's identity
+from `Sprite.Mill.FromRes` (resource name and sdt bytes) rather than from its
+sprite. Believing a null `spr` is what caused the mining cave-ins — see the
+notes on `bot/Mining`.
 
 ## House rules
 
