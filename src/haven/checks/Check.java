@@ -37,6 +37,7 @@ public abstract class Check {
         new PlobSnapCheck(),
         new MiningCheck(),
         new LandSurveyCheck(),
+        new MemoryCheck(),
     };
 
     private int fails = 0, ran = 0;

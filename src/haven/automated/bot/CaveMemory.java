@@ -45,8 +45,22 @@ public class CaveMemory {
     /** Beside botareas.txt and friends, in the game folder. */
     public static final String FILE = "minememory.txt";
 
+    /**
+     * Bumped whenever a stored kind changes meaning. On a mismatch every
+     * learned fact is dropped and only the operator's marks are kept.
+     *
+     * Version 2 moved the zero record from the eight tiles it cleared onto the
+     * tile that opened. Same word, opposite meaning -- so read back under the
+     * new rule, each old record cleared its own eight neighbours and the safe
+     * area bloomed one tile outward in every direction on restart. A stored
+     * meaning cannot change without a version, and the migration for learned
+     * data is simply to forget it.
+     */
+    public static final int VERSION = 2;
+
     public static final String MARK = "mark";
-    public static final String ZERO = "zero";
+    /** A tile that OPENED with no dust. Clears its eight neighbours, and stays checkable. */
+    public static final String ZERO = "opened";
     public static final String BOMB = "bomb";
     public static final String DUST = "dust";
 
@@ -179,10 +193,15 @@ public class CaveMemory {
 
     private void load() {
         if (!file.exists()) return;
+        int ver = 1;   // files written before versioning
         try (BufferedReader r = new BufferedReader(new FileReader(file))) {
             String line;
             while ((line = r.readLine()) != null) {
                 line = line.trim();
+                if (line.startsWith("# v")) {
+                    try { ver = Integer.parseInt(line.substring(3).trim()); } catch (NumberFormatException ignored) {}
+                    continue;
+                }
                 if (line.isEmpty() || line.startsWith("#")) continue;
                 String[] p = line.split("\\s+");
                 if (p.length < 4) continue;
@@ -196,10 +215,20 @@ public class CaveMemory {
         } catch (IOException e) {
             System.err.println("cave memory: could not read " + file + ": " + e);
         }
+        if (ver != VERSION) {
+            int before = facts.size();
+            facts.keySet().removeIf(f -> !f.kind.equals(MARK));
+            System.out.println("cave memory: file is v" + ver + ", this is v" + VERSION
+                + " -- dropped " + (before - facts.size())
+                + " learned fact(s), kept " + facts.size() + " mark(s)");
+            dirty = true;
+            save();
+        }
     }
 
     private void save() {
         try (PrintWriter w = new PrintWriter(new FileWriter(file))) {
+            w.println("# v" + VERSION);
             w.println("# What the mining bot has learned. Survives stopping it and relogging.");
             w.println("# kind gridId offX offY value");
             w.println("#   mark = you vouched for it   zero = opened with no dust");
