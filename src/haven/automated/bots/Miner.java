@@ -127,6 +127,19 @@ public class Miner extends Bot {
      * @return false only if it is still under the trigger afterwards.
      */
     private boolean topUp() throws InterruptedException {
+        // Refill on the containers being empty, not on stamina being gone.
+        //
+        // Waiting for thirst means noticing only once there is nothing left to
+        // drink -- by which point the character is at the far end of a tunnel
+        // with an empty bar and has to crawl the whole way back. Carrying water
+        // is what makes the trip unnecessary, so the trip is worth making while
+        // it is still cheap and the character can still walk.
+        int empty = upkeep.emptyContainers();
+        if (empty > 0) {
+            status("Out of water in " + empty + " container(s) -- going to refill.");
+            upkeep.refillWater();
+        }
+
         if (upkeep.energy() < minEnergy) {
             status("Going to eat...");
             upkeep.ensureEnergy(eatTo);
