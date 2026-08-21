@@ -708,8 +708,22 @@ public class Mining {
 
     /** Re-issue the action at most this many times before giving up on a wall. */
     public int maxRestarts = 5;
-    /** Give up if a wall has taken longer than this in total, in ms. */
-    public int wallTimeoutMs = 240000;
+    /**
+     * Give up on a wall after this long with <b>no new progress bar</b>, in ms.
+     *
+     * Measured from the last sign of progress, never from when the wall was
+     * started. A hard cap on total time was the wrong shape: some walls simply
+     * take a long time, and abandoning one that was being mined perfectly well
+     * because a clock ran out is how the bot came to wander off mid-wall and
+     * start a different one.
+     */
+    public int stallMs = 30000;
+
+    /**
+     * Absolute backstop, in ms. Not a policy -- purely so a wall can never spin
+     * forever if both the bar and the pose lie. Hours, deliberately.
+     */
+    public int wallTimeoutMs = 3600000;
     /**
      * How long the character must be visibly idle before mining counts as
      * having stopped, in ms.
@@ -756,23 +770,29 @@ public class Mining {
      * @return true if the wall is gone.
      */
     private boolean untilGone(Coord wall, Wait wait, long by) throws InterruptedException {
-        long lastBusy = System.currentTimeMillis();
+        long lastProgress = System.currentTimeMillis();
+        long lastBusy = lastProgress;
         int bars = 0;
         boolean barUp = false;
         while (System.currentTimeMillis() <= by) {
             if (wait.until(() -> floor(wall), 200)) return true;
-            // Count bars rather than trusting any one instant. A wall is many
-            // bars with real gaps between them, and a gap is not a stop.
+            // A new bar starting is the one unambiguous sign of progress. The
+            // pose only says it is holding a pick, which it goes on doing while
+            // nothing whatever is happening.
             boolean nowBar = (gui.prog != null);
-            if (nowBar && !barUp) bars++;
-            barUp = nowBar;
-            if (working()) {
-                lastBusy = System.currentTimeMillis();
-                continue;
+            if (nowBar && !barUp) {
+                bars++;
+                lastProgress = System.currentTimeMillis();
             }
-            if (System.currentTimeMillis() - lastBusy >= idleGraceMs) {
-                say("    stopped on " + wall.x + "," + wall.y + " after " + bars
-                    + " bar(s), idle " + idleGraceMs + "ms with the wall still up --" + meters());
+            barUp = nowBar;
+            long now = System.currentTimeMillis();
+            if (working()) lastBusy = now;
+            // Two ways to be stopped: gone idle, or busy-looking but getting
+            // nowhere. Both are measured from the last actual progress, so a
+            // wall that keeps producing bars is never abandoned for taking long.
+            if (((now - lastBusy) >= idleGraceMs) || ((now - lastProgress) >= stallMs)) {
+                say("    stalled on " + wall.x + "," + wall.y + " after " + bars + " bar(s), "
+                    + ((now - lastProgress) / 1000) + "s since the last one --" + meters());
                 return false;
             }
         }
