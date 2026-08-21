@@ -227,6 +227,42 @@ public class Upkeep {
         return new WaterRefill(gui, steer).count();
     }
 
+    /**
+     * Is there anything left to drink?
+     *
+     * Deliberately the same reading GameUI.drink makes -- the same item names,
+     * the same contents check -- so that "nothing on your hotbelt to drink"
+     * and this answering false are always the same fact. Anything looser and
+     * the bot goes for water while it is still carrying some, or sits on an
+     * empty skin believing it has one.
+     *
+     * Note this is not the opposite of emptyContainers(): one skin empty out of
+     * three is a container wanting water, but it is not being out of water.
+     */
+    public boolean hasWater() {
+        try {
+            java.util.List<WItem> containers = new java.util.ArrayList<>();
+            for (Inventory i : gui.getAllInventories())
+                containers.addAll(i.getItemsPartial("Waterskin", "Waterflask", "Kuksa", "Bucket", "glassjug"));
+            haven.Equipory eq = gui.getequipory();
+            if (eq != null) {
+                for (int i = 6; i <= 7; i++) {
+                    try {
+                        if (eq.slots[i].item.res.get().basename().equals("bucket-water"))
+                            containers.add(eq.slots[i]);
+                    } catch (Loading | NullPointerException ignored) {}
+                }
+            }
+            for (WItem wi : containers) {
+                ItemInfo.Contents cont = wi.item.getcontents();
+                if ((cont != null) && (cont.content != null) && "Water".equals(cont.content.name))
+                    return true;
+            }
+        } catch (RuntimeException e) {
+        }
+        return false;
+    }
+
     /** Where the empty containers are, so a zero count can be explained. */
     public String containerCensus() {
         return new WaterRefill(gui, steer).census();

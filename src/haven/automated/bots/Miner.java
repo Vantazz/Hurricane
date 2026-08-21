@@ -134,9 +134,8 @@ public class Miner extends Bot {
         // with an empty bar and has to crawl the whole way back. Carrying water
         // is what makes the trip unnecessary, so the trip is worth making while
         // it is still cheap and the character can still walk.
-        int empty = upkeep.emptyContainers();
-        if (empty > 0) {
-            status("Out of water in " + empty + " container(s) -- going to refill.");
+        if (!upkeep.hasWater()) {
+            status("Out of water -- going to refill while it can still walk.");
             upkeep.refillWater();
         }
 
