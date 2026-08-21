@@ -254,58 +254,117 @@ public class Miner extends Bot {
         return seen;
     }
 
+    /** What it costs to enter a tile, or -1 for never. */
+    public interface Ground {
+        int cost(Coord tc);
+    }
+
+    /** Walking a tile, digging a proven wall, digging one not yet proven. */
+    public int walkCost = 1, digCost = 40, unknownCost = 60;
+    /** How many tiles the search may settle before it stops looking. */
+    public int searchBudget = 20000;
+
     /**
-     * The safe wall that best advances toward the goal.
+     * Cheapest cost to reach every tile from a starting one. Dijkstra, 4-way.
      *
-     * Distance is measured through the rock rather than as the crow flies, so
-     * the bot does not keep choosing a tile whose progress is blocked by a
-     * mine it will never be allowed to dig.
+     * Takes the ground as an argument so the scoring can be checked against a
+     * drawn map rather than a cave.
      */
-    private Coord pick(Coord me, Set<Coord> walkable) {
-        Map<Coord, Integer> depth = rockDepth(me, walkable);
-        long now = System.currentTimeMillis();
-        Coord best = null;
-        double bestScore = Double.MAX_VALUE;
-        for (Map.Entry<Coord, Integer> e : cave.state.entrySet()) {
-            if (e.getValue() != Mining.SAFE) continue;
-            Coord c = e.getKey();
-            if (walkable.contains(c)) continue;
-            Long until = shelved.get(c);
-            if (until != null && now < until) continue;
-            boolean standable = false;
-            for (Coord a : Mining.around4(c)) if (walkable.contains(a)) { standable = true; break; }
-            if (!standable) continue;
-            Integer d = depth.get(c);
-            double toGoal = (d != null) ? d : dist(c, goal);
-            if (best == null || toGoal * 1000 + dist(c, me) < bestScore) {
-                bestScore = toGoal * 1000 + dist(c, me);
-                best = c;
+    public static Map<Coord, Integer> spread(Coord from, Ground g, int budget) {
+        Map<Coord, Integer> best = new HashMap<>();
+        PriorityQueue<int[]> q = new PriorityQueue<>((a, b) -> Integer.compare(a[0], b[0]));
+        best.put(from, 0);
+        q.add(new int[]{0, from.x, from.y});
+        int settled = 0;
+        while (!q.isEmpty() && (settled < budget)) {
+            int[] cur = q.poll();
+            Coord c = new Coord(cur[1], cur[2]);
+            Integer known = best.get(c);
+            if ((known == null) || (cur[0] > known)) continue;    // a stale entry
+            settled++;
+            for (Coord n : Mining.around4(c)) {
+                int step = g.cost(n);
+                if (step < 0) continue;                           // never enterable
+                int nd = cur[0] + step;
+                Integer old = best.get(n);
+                if ((old == null) || (nd < old)) {
+                    best.put(n, nd);
+                    q.add(new int[]{nd, n.x, n.y});
+                }
             }
         }
         return best;
     }
 
-    /** Breadth-first through rock from a point ahead of the character, giving digging distance. */
-    private Map<Coord, Integer> rockDepth(Coord me, Set<Coord> walkable) {
-        double dx = goal.x - me.x, dy = goal.y - me.y;
-        double len = Math.sqrt(dx * dx + dy * dy);
-        Coord seed = (len < 1) ? goal
-            : me.add((int) Math.round(dx * Math.min(60.0 / len, 1.0)),
-                     (int) Math.round(dy * Math.min(60.0 / len, 1.0)));
-        Map<Coord, Integer> depth = new HashMap<>();
-        Deque<Coord> q = new ArrayDeque<>();
-        if (!walkable.contains(seed)) { depth.put(seed, 0); q.add(seed); }
-        else for (Coord n : Mining.around4(seed)) if (!walkable.contains(n)) { depth.put(n, 1); q.add(n); }
-        while (!q.isEmpty()) {
-            Coord c = q.poll();
-            int d = depth.get(c);
-            if (d > 300) continue;
-            for (Coord n : Mining.around4(c)) {
-                if (depth.containsKey(n) || walkable.contains(n)) continue;
-                depth.put(n, d + 1); q.add(n);
+    /**
+     * The wall worth opening next.
+     *
+     * <h3>Why not the one nearest the goal</h3>
+     *
+     * That was the old rule and it threw away whole walls. It measured digging
+     * distance by flooding through <i>any</i> non-walkable tile, <b>known bombs
+     * included</b>. A wall whose only continuation is behind a bomb therefore
+     * scored as though it were on the way, and four minutes went into opening
+     * something that led nowhere, because the bomb behind it is never going to
+     * be dug.
+     *
+     * <h3>What is asked instead</h3>
+     *
+     * How much does opening this reduce the cost of reaching the goal? Walking
+     * is cheap, digging is dear, a wall not yet proven costs a little more than
+     * one that has been, and <b>a bomb is impassable</b>. The score is what it
+     * costs to reach the wall, plus an estimate of the digging still to come
+     * past it.
+     *
+     * That settles the awkward case rather than dodging it. A wall that leads
+     * nowhere is never reached by the search, so it cannot be chosen at all. A
+     * wall that opens nothing by itself but is the only way through to ground
+     * that does scores <i>well</i>, because everything beyond it becomes cheap
+     * to reach through it -- which is the sense in which it was never really a
+     * tile worth nothing.
+     */
+    private Coord pick(Coord me, Set<Coord> walkable) {
+        Ground ground = tc -> {
+            if (cave.floor(tc)) return walkCost;
+            int st = cave.at(tc);
+            if (st == Mining.MINE) return -1;       // never dug, so never routed through
+            if (st == Mining.SAFE) return digCost;
+            return unknownCost;                     // not proven yet, but it might be
+        };
+        Map<Coord, Integer> reach = spread(me, ground, searchBudget);
+
+        long now = System.currentTimeMillis();
+        Coord best = null;
+        long bestScore = Long.MAX_VALUE, bestTo = 0, bestOn = 0;
+        int candidates = 0, walledOff = 0;
+        for (Map.Entry<Coord, Integer> e : cave.state.entrySet()) {
+            if (e.getValue() != Mining.SAFE) continue;
+            Coord c = e.getKey();
+            if (walkable.contains(c)) continue;
+            Long until = shelved.get(c);
+            if ((until != null) && (now < until)) continue;
+            boolean standable = false;
+            for (Coord a : Mining.around4(c)) if (walkable.contains(a)) { standable = true; break; }
+            if (!standable) continue;
+            candidates++;
+            Integer to = reach.get(c);
+            if (to == null) { walledOff++; continue; }   // only reachable through a bomb
+            long onward = Math.round(dist(c, goal) * digCost);
+            if ((to + onward) < bestScore) {
+                bestScore = to + onward;
+                bestTo = to;
+                bestOn = onward;
+                best = c;
             }
         }
-        return depth;
+        if (best != null) {
+            trace("picked " + best.x + "," + best.y + " of " + candidates + " candidate(s): "
+                  + bestTo + " to reach + " + bestOn + " onward = " + bestScore
+                  + ((walledOff > 0) ? (", " + walledOff + " walled off behind bombs") : ""));
+        } else if (walledOff > 0) {
+            trace(walledOff + " safe wall(s) exist, but every route to them runs through a known bomb");
+        }
+        return best;
     }
 
     /** The floor tile beside a wall that stands closest to the goal. */
