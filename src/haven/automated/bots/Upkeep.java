@@ -138,8 +138,26 @@ public class Upkeep {
         // "You must be on a water tile or next to a water barrel" was saying.
         Gob barrel = nearestBarrel();
         if (barrel != null) {
+            // Walk at the barrel itself with a tolerance tighter than the one
+            // tile the script insists on, and let the barrel stop us.
+            //
+            // Not Approach: that solves for having a clear line to a thing and
+            // is satisfied standing 1.3 tiles off it, while
+            // RefillWaterContainers.maxDistanceToBarrel is one tile exactly. So
+            // it would arrive, decide it was close enough, not move, and the
+            // script would refuse -- which it did, every time except the once
+            // the character happened to start far enough away that the walk
+            // overshot close enough.
             status("Stepping up to the barrel...");
-            haven.automated.bot.Approach.to(gui, steer, barrel, this::status, null);
+            double was = steer.arriveTolTiles;
+            try {
+                steer.arriveTolTiles = 0.8;
+                steer.walkTo(() -> barrel.rc);
+            } finally {
+                steer.arriveTolTiles = was;
+            }
+            double off = barrel.rc.dist(gui.map.player().rc) / MCache.tilesz.x;
+            status(String.format("At the barrel, %.1f tiles off.", off));
         }
         // The script clicks the world, so anything still in hand turns those
         // clicks into that action instead.
