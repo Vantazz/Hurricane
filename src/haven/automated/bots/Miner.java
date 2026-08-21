@@ -64,6 +64,18 @@ public class Miner extends Bot {
 
     public void run() {
         rig();
+        // Upkeep only exists after rig(). Hand the safety model the meters so a
+        // stall can say why, and a way to top up so it can carry on.
+        cave.stamina = () -> upkeep.stamina();
+        cave.energy = () -> upkeep.energy();
+        cave.recover = () -> {
+            try {
+                return upkeep.ensureStamina(minStamina) && upkeep.ensureEnergy(minEnergy);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        };
         tell("mining toward " + goal.x + "," + goal.y + ".");
         try {
             while (!stopping()) {
@@ -166,7 +178,7 @@ public class Miner extends Bot {
 
         status("Mining " + wall.x + "," + wall.y);
         if (!cave.strike(wall, wait)) {
-            shelve(wall, "the wall did not come down");
+            shelve(wall, String.format("the wall did not come down (stam %.0f%%, nrj %.0f%%)", upkeep.stamina() * 100, upkeep.energy() * 100));
             return true;
         }
         return true;

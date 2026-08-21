@@ -722,6 +722,26 @@ public class Mining {
      */
     public int idleGraceMs = 9000;
 
+    /**
+     * The meters, and a way to top them up. Set by the bot that owns this.
+     *
+     * Mining is hard labour and drains stamina as it goes. When it runs out the
+     * action simply stops, which from out here is indistinguishable from the
+     * wall being finished or the swing being interrupted -- so the loop
+     * re-issued, got a few more seconds of work out of an empty bar, and
+     * stalled again. Saying the numbers on a stall is what tells the three
+     * apart; being able to go and drink is what fixes the common one.
+     */
+    public java.util.function.DoubleSupplier stamina = null, energy = null;
+    public java.util.function.BooleanSupplier recover = null;
+
+    private String meters() {
+        StringBuilder b = new StringBuilder();
+        if(stamina != null) b.append(String.format(" stam %.0f%%", stamina.getAsDouble() * 100));
+        if(energy != null) b.append(String.format(" nrj %.0f%%", energy.getAsDouble() * 100));
+        return (b.length() == 0) ? " (meters unknown)" : b.toString();
+    }
+
     /** Is the character visibly working right now? */
     private boolean working() {
         if (gui.prog != null) return true;
@@ -752,7 +772,7 @@ public class Mining {
             }
             if (System.currentTimeMillis() - lastBusy >= idleGraceMs) {
                 say("    stopped on " + wall.x + "," + wall.y + " after " + bars
-                    + " bar(s), idle " + idleGraceMs + "ms with the wall still up");
+                    + " bar(s), idle " + idleGraceMs + "ms with the wall still up --" + meters());
                 return false;
             }
         }
@@ -805,6 +825,15 @@ public class Mining {
                 // looked at if this was the last bar of all.
                 if (!wait.until(() -> working() || floor(wall), 8000)) continue;
                 if (untilGone(wall, wait, by)) break;
+                // It stopped with the wall still standing. Before asking it to
+                // swing again at an empty stamina bar, go and fill it.
+                if (recover != null) {
+                    if (!recover.getAsBoolean()) {
+                        say("    cannot recover to keep mining " + wall.x + "," + wall.y + " --" + meters());
+                        return false;
+                    }
+                    say("    topped up, resuming " + wall.x + "," + wall.y + " --" + meters());
+                }
                 // Stopped early with the wall still up: interrupted, or out of
                 // stamina. Round again and order it once more.
             }
