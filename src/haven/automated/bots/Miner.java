@@ -102,7 +102,7 @@ public class Miner extends Bot {
                 // Mining is hard labour and burns both. Doing this here is the
                 // whole point of the bot being able to run unattended -- having
                 // to stop it to drink loses everything it had worked out.
-                if (!topUp()) break;
+                topUp();   // best effort; being a little thirsty is not a reason to stop
                 if (!round()) break;
                 if (!progress.saw(shape())) {
                     fail("nothing changed for " + progress.idleRounds() + " rounds — " + why());
@@ -130,20 +130,16 @@ public class Miner extends Bot {
         if (upkeep.energy() < minEnergy) {
             status("Going to eat...");
             upkeep.ensureEnergy(eatTo);
-            if (upkeep.energy() < minEnergy) {
-                fail(String.format("still out of energy after trying to eat (%.0f%%) --"
-                                   + " check the mine food area in Bot Needs", upkeep.energy() * 100));
-                return false;
-            }
+            if (upkeep.energy() < minEnergy)
+                warn(String.format("could not eat (%.0f%% energy) -- carrying on until the"
+                                   + " game refuses the work", upkeep.energy() * 100));
         }
         if (upkeep.stamina() < minStamina) {
             status("Going to drink...");
             upkeep.ensureStamina(drinkTo);
-            if (upkeep.stamina() < minStamina) {
-                fail(String.format("still out of stamina after trying to drink (%.0f%%) --"
-                                   + " check the mine water area in Bot Needs", upkeep.stamina() * 100));
-                return false;
-            }
+            if (upkeep.stamina() < minStamina)
+                warn(String.format("could not drink (%.0f%% stamina) -- carrying on until the"
+                                   + " game refuses the work", upkeep.stamina() * 100));
         }
         return true;
     }
