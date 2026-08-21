@@ -212,7 +212,9 @@ public class MinesweeperBot extends Window implements Runnable {
             long safe = st.values().stream().filter(v -> v == Mining.SAFE).count();
             long mines = st.values().stream().filter(v -> v == Mining.MINE).count();
             seenLabel.settext(safe + " safe, " + mines + " dangerous, "
-                + m.cave.dust.size() + " dust readings, " + m.cave.scanned + " tiles read");
+                + m.cave.dust.size() + " dust readings ("
+                + seeds.count(haven.automated.bot.CaveMemory.DUST) + " on disc), "
+                + m.cave.scanned + " tiles read");
         }
     }
 

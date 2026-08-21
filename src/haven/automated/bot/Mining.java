@@ -518,7 +518,18 @@ public class Mining {
         dust.clear();
         // Readings seen in past sessions first, then anything on screen now.
         if(memory != null) dust.putAll(memory.here(gui, CaveMemory.DUST));
-        dust.putAll(readDust());
+        // Every reading on screen goes to disc, not just the one from the tile
+        // this bot happened to open. Dust despawns on a client-side timer, so a
+        // number not written down the moment it is seen is gone for good --
+        // including dust from a previous session, from mining done by hand, and
+        // from tiles opened before the bot was started. Each one is a clue the
+        // solver can still use long after the cloud has faded.
+        for(Map.Entry<Coord, Integer> e : readDust().entrySet()) {
+            Integer had = dust.get(e.getKey());
+            dust.put(e.getKey(), e.getValue());
+            if((had == null) || !had.equals(e.getValue()))
+                remember(CaveMemory.DUST, e.getKey(), e.getValue());
+        }
         for (Coord d : dust.keySet()) set(d, OPEN, null);
         solve(clues(dust));
         if(memory != null) memory.flush();
