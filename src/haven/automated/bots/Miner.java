@@ -45,8 +45,16 @@ public class Miner extends Bot {
     public int reachLimit = 200;
     /** Tiles the router may be off by and still count as standing next to the wall. */
     public double standTol = 0.4;
-    /** Go and eat below this much energy; go and drink below this much stamina. */
-    public double minEnergy = 0.25, minStamina = 0.35;
+    /**
+     * When to go and top up, and how full to fill.
+     *
+     * Two numbers, not one. Passing the trigger as the target means it drinks
+     * to exactly the level that sent it for a drink, so the first swing puts it
+     * back under and it walks the whole way to the water again -- which for a
+     * miner is a tunnel several hundred tiles long. Trigger low, fill high.
+     */
+    public double minStamina = 0.35, drinkTo = 0.95;
+    public double minEnergy = 0.25, eatTo = 0.90;
 
     public Miner(GameUI gui, Coord goal) {
         super(gui, "Miner");
@@ -79,7 +87,8 @@ public class Miner extends Bot {
         cave.energy = () -> upkeep.energy();
         cave.recover = () -> {
             try {
-                return upkeep.ensureStamina(minStamina) && upkeep.ensureEnergy(minEnergy);
+                topUp();
+                return (upkeep.stamina() >= minStamina) && (upkeep.energy() >= minEnergy);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return false;
@@ -93,14 +102,7 @@ public class Miner extends Bot {
                 // Mining is hard labour and burns both. Doing this here is the
                 // whole point of the bot being able to run unattended -- having
                 // to stop it to drink loses everything it had worked out.
-                if (!upkeep.ensureEnergy(minEnergy)) {
-                    fail("out of energy and nothing to eat -- set a food area in Bot Needs");
-                    break;
-                }
-                if (!upkeep.ensureStamina(minStamina)) {
-                    fail("out of stamina and nothing to drink -- set a water area in Bot Needs");
-                    break;
-                }
+                if (!topUp()) break;
                 if (!round()) break;
                 if (!progress.saw(shape())) {
                     fail("nothing changed for " + progress.idleRounds() + " rounds — " + why());
@@ -110,6 +112,40 @@ public class Miner extends Bot {
         } catch (InterruptedException e) {
             status("Stopped.");
         }
+    }
+
+    /**
+     * Eat and drink if either has run low.
+     *
+     * Judged by the meter afterwards, never by what the call returned.
+     * {@code ensureStamina} answers whether it reached the target, so filling
+     * to 95% and stopping at 80% reads as failure -- and stopping a mining run
+     * that has plenty of stamina, because it has slightly less than asked for,
+     * is worse than the shortfall. What matters is whether it is above the
+     * level that sent it.
+     *
+     * @return false only if it is still under the trigger afterwards.
+     */
+    private boolean topUp() throws InterruptedException {
+        if (upkeep.energy() < minEnergy) {
+            status("Going to eat...");
+            upkeep.ensureEnergy(eatTo);
+            if (upkeep.energy() < minEnergy) {
+                fail(String.format("still out of energy after trying to eat (%.0f%%) --"
+                                   + " check the mine food area in Bot Needs", upkeep.energy() * 100));
+                return false;
+            }
+        }
+        if (upkeep.stamina() < minStamina) {
+            status("Going to drink...");
+            upkeep.ensureStamina(drinkTo);
+            if (upkeep.stamina() < minStamina) {
+                fail(String.format("still out of stamina after trying to drink (%.0f%%) --"
+                                   + " check the mine water area in Bot Needs", upkeep.stamina() * 100));
+                return false;
+            }
+        }
+        return true;
     }
 
     /** What the world looks like, so an unchanging one can be noticed. */

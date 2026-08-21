@@ -127,27 +127,31 @@ public class Upkeep {
             say("Upkeep: no Water area is set.", Color.YELLOW);
             return false;
         }
-        // Before counting anything: a closed belt hides its own waterskins, so
-        // an un-opened belt would read as "nothing needs filling".
-        openEquippedContainers();
-        int want = emptyContainers();
-        if (want == 0) {
-            status("No containers need water" + beltHint());
-            return true;
-        }
-        status("Refilling " + want + " container(s) — going to '" + waterArea.name + "'...");
+        status("Going to '" + waterArea.name + "' for water...");
         if (!goTo(waterArea)) {
             say("Upkeep: couldn't reach the water area.", Color.RED);
             return false;
         }
-        openEquippedContainers();
-        WaterRefill refill = new WaterRefill(gui, steer);
-        refill.statusSink = statusSink;
-        WaterRefill.Result r = refill.run(waterArea);
-        status("Refill: " + r);
-        if (!r.ok)
-            say("Upkeep: " + r, Color.YELLOW);
-        return r.ok;
+        // The filling itself is the standalone Refill Water Containers script,
+        // not the copy in bots/WaterRefill.
+        //
+        // Two implementations of the same job existed and this called the wrong
+        // one. The script is the one that has actually been used: it finds its
+        // own containers by resource name, so nothing has to pre-open every
+        // equipped slot to make them visible -- which is what was opening
+        // creels and quivers and everything else that is not a waterskin, and
+        // most of why a refill took as long as it did.
+        //
+        // run() is synchronous and returns when the job is done.
+        int before = emptyContainers();
+        new haven.automated.RefillWaterContainers(gui).run();
+        int after = emptyContainers();
+        status("Refill: " + before + " wanted water, " + after + " still do");
+        if ((after > 0) && (after >= before)) {
+            say("Upkeep: nothing got filled at '" + waterArea.name + "'.", Color.YELLOW);
+            return false;
+        }
+        return true;
     }
 
     // ── Container census ─────────────────────────────────────────────────────
