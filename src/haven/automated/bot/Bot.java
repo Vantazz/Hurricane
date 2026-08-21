@@ -371,9 +371,38 @@ public abstract class Bot implements Runnable, Wait.Check {
     public boolean goTo(Anchor a) throws InterruptedException {
         trace("goTo(" + ((a == null) ? "null" : a.name) + ") -- Traveller.travelTo");
         if (travel == null) { trace("goTo: no Traveller"); return false; }
+        clearForWalk("goTo");
         Traveller.Result r = travel.travelTo(a);
         trace("goTo -> " + r);
         return r == Traveller.Result.ARRIVED;
+    }
+
+    /**
+     * Put down anything in hand before walking. Every walk, of either kind.
+     *
+     * An armed action is the normal state while one is running, and cancelling
+     * wholesale would throw away work in flight -- but nothing mid-action
+     * should be walking anywhere, and a flower menu grabs the mouse and the
+     * keyboard, so walking with one up is walking nowhere.
+     *
+     * This lived inside {@link #walkTo} and so covered only one of the two ways
+     * to walk. {@link #goTo} crosses levels through the Traveller and had no
+     * such guard, which is how a mine cursor armed underground survived all the
+     * way into the trip out for water and left the character standing still
+     * with the clicks going nowhere.
+     */
+    protected void clearForWalk(String who) throws InterruptedException {
+        if (act == null) return;
+        if (act.menu() != null) {
+            trace(who + ": a flower menu was open — closing it");
+            act.clearMenu();
+        }
+        if (act.armed() && !Act.holdingLoad(gui)) {
+            String was = act.cursorName();
+            boolean cleared = Act.clearCursor(gui);
+            trace(who + ": an action was armed (" + was + ") — put it down: " + cleared
+                  + (cleared ? "" : " (cursor is still " + act.cursorName() + ")"));
+        }
     }
 
     /** Walk to a point on this level. */
@@ -398,16 +427,7 @@ public abstract class Bot implements Runnable, Wait.Check {
         // in flight; but nothing that is mid-action should be walking anywhere.
         // A menu grabs the mouse and the keyboard, so walking with one up is
         // walking nowhere. Same guard as the armed cursor below, same reason.
-        if (act.menu() != null) {
-            trace("walkTo: a flower menu was open — closing it");
-            act.clearMenu();
-        }
-        if (act.armed() && !Act.holdingLoad(gui)) {
-            String was = act.cursorName();
-            boolean cleared = Act.clearCursor(gui);
-            trace("walkTo: an action was armed (" + was + ") — put it down: " + cleared
-                  + (cleared ? "" : " (cursor is still " + act.cursorName() + ")"));
-        }
+        clearForWalk("walkTo");
         steer.arriveTolTiles = tolTiles;
         Steersman.Result r = steer.walkTo(to);
         Coord2d now = here();
@@ -459,6 +479,7 @@ public abstract class Bot implements Runnable, Wait.Check {
         if (g == null) { trace("walkBeside(null)"); return false; }
         trace("walkBeside(" + Gobs.shortName(Gobs.name(g)) + " id " + g.id
               + " at " + g.rc.floor(MCache.tilesz) + ") -- Approach.to");
+        clearForWalk("walkBeside");
         boolean ok = Approach.to(gui, steer, g, this::status, this::trace);
         trace("walkBeside -> " + ok);
         return ok;
