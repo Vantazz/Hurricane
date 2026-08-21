@@ -403,7 +403,18 @@ public abstract class Bot implements Runnable, Wait.Check {
         // and the walk went out with a pickaxe in hand. A right-click on empty
         // ground costs nothing; missing one costs the whole walk.
         if (!Act.holdingLoad(gui)) {          // a held load is not an action
+            String before = act.cursorName();
             Act.disarm(gui);
+            // Say what the cursor was and what it became. root.cursor is set by
+            // the server, so this distinguishes "the click never went" from
+            // "the click went and the server did not act on it" -- which is the
+            // one thing repeated guessing here has failed to settle.
+            try { Thread.sleep(200); } catch (InterruptedException e) { throw e; }
+            String after = act.cursorName();
+            if (!java.util.Objects.equals(before, after) || !act.armed())
+                trace(who + ": cursor " + before + " -> " + after);
+            else
+                trace(who + ": right-click sent, cursor still " + after);
         }
     }
 
