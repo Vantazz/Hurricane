@@ -54,43 +54,44 @@ public class MinesweeperBot extends Window implements Runnable {
     public final haven.automated.bot.CaveMemory seeds = haven.automated.bot.CaveMemory.get();
     private TextEntry goalXEntry, goalYEntry;
 
+    private haven.widgets.Lay lay;
+
     public MinesweeperBot(GameUI gui) {
-        super(UI.scale(500, 300), "Minesweeper Miner");
+        // Draggable, like the map. Everything below is laid out by content
+        // rather than at counted-out coordinates, so widening it is meaningful.
+        super(UI.scale(430, 260), "Minesweeper Miner", false,
+              new Window.DefaultDeco().dragsize(true));
         this.gui = gui;
 
-        add(new Label("Goal tile  X:"), UI.scale(10, 15));
-        goalXEntry = add(new TextEntry(UI.scale(70), "") {
+        goalXEntry = new TextEntry(UI.scale(70), "") {
             public void activate(String v) { parseGoal(); }
-        }, UI.scale(90, 13));
-        add(new Label("Y:"), UI.scale(170, 15));
-        goalYEntry = add(new TextEntry(UI.scale(70), "") {
+        };
+        goalYEntry = new TextEntry(UI.scale(70), "") {
             public void activate(String v) { parseGoal(); }
-        }, UI.scale(183, 13));
-
-        Widget prev = add(new Button(UI.scale(150), "Set Goal Here") {
+        };
+        pickBtn = new Button(UI.scale(150), "Click on Map") {
+            public void click() {
+                awaitingClearMark = false;
+                awaitingGoalPick = !awaitingGoalPick;
+                change(awaitingGoalPick ? "Waiting... (ESC)" : "Click on Map");
+            }
+        };
+        Button hereBtn = new Button(UI.scale(150), "Set Goal Here") {
             public void click() {
                 awaitingGoalPick = false;
                 if (pickBtn != null) pickBtn.change("Click on Map");
                 Gob player = gui.map.player();
                 if (player != null) fillGoalFields(player.rc.floor(tilesz));
             }
-        }, UI.scale(10, 38));
-
-        pickBtn = add(new Button(UI.scale(150), "Click on Map") {
-            public void click() {
-                awaitingGoalPick = !awaitingGoalPick;
-                change(awaitingGoalPick ? "Waiting... (ESC)" : "Click on Map");
-            }
-        }, prev.pos("ur").adds(5, 0));
-
-        markBtn = add(new Button(UI.scale(150), "Mark clear tiles") {
+        };
+        markBtn = new Button(UI.scale(150), "Mark clear tiles") {
             public void click() {
                 awaitingGoalPick = false;
                 if (pickBtn != null) pickBtn.change("Click on Map");
                 awaitingClearMark = !awaitingClearMark;
                 change(awaitingClearMark ? "Marking... (click again)" : "Mark clear tiles");
             }
-        }, UI.scale(10, 64));
+        };
         markBtn.tooltip = RichText.render(
             "Click walls you know are clear. The bot opens one of these first and works " +
             "outward from what the dust then tells it." +
@@ -98,43 +99,62 @@ public class MinesweeperBot extends Window implements Runnable {
             "\n$col[185,185,185]{It will never dig a wall it has not proven clear, so with nothing " +
             "marked and no mine support in range it has no safe first move and will say so " +
             "rather than gamble.}", UI.scale(320));
-
-        Widget forgetBtn = add(new Button(UI.scale(100), "Forget marks") {
+        Button forgetMarks = new Button(UI.scale(150), "Forget marks") {
             public void click() {
                 seeds.clear(haven.automated.bot.CaveMemory.MARK);
                 Miner m = miner;
                 if (m != null) m.cave.seeds.clear();
                 setStatus("Forgot every mark.");
             }
-        }, markBtn.pos("ur").adds(5, 0));
-
-        // Kept apart from the marks on purpose: after a bad build there is
-        // every reason to throw away what the bot worked out and no reason at
-        // all to throw away what you vouched for by hand.
-        add(new Button(UI.scale(120), "Forget learned") {
+        };
+        Button forgetLearned = new Button(UI.scale(150), "Forget learned") {
             public void click() {
                 seeds.clearLearned();
                 Miner m = miner;
                 if (m != null) m.cave.forget();
                 setStatus("Forgot every zero, bomb and dust reading. Marks kept.");
             }
-        }, forgetBtn.pos("ur").adds(5, 0));
-
-        goalLabel = add(new Label("Goal: not set"), UI.scale(10, 90));
-        seedLabel = add(new Label("Marked clear: 0"), UI.scale(10, 108));
-
-        startBtn = add(new Button(UI.scale(80), "Start") {
+        };
+        startBtn = new Button(UI.scale(150), "Start") {
             public void click() {
                 parseGoal();
                 if (goalTile == null) { setStatus("Set a valid goal first!"); return; }
                 if (active) { stopMiner(); return; }
                 startMiner();
             }
-        }, UI.scale(10, 130));
+        };
+        goalLabel = new Label("Goal: not set");
+        seedLabel = new Label("Marked clear: 0");
+        statusLabel = new Label("Status: idle");
+        seenLabel = new Label("");
 
-        statusLabel = add(new Label("Status: idle"), UI.scale(10, 160));
-        seenLabel = add(new Label(""), UI.scale(10, 178));
-        pack();
+        lay = new haven.widgets.Lay(this);
+        lay.row(new Label("Goal tile   X:"), goalXEntry, new Label("Y:"), goalYEntry);
+        lay.even(hereBtn, pickBtn);
+        lay.space();
+        lay.even(markBtn, forgetMarks);
+        lay.even(forgetLearned, startBtn);
+        lay.space();
+        lay.wide(goalLabel);
+        lay.wide(seedLabel);
+        lay.wide(statusLabel);
+        lay.wide(seenLabel);
+        resize(lay.pack().max(UI.scale(430, 0)));
+    }
+
+    /**
+     * Re-lay everything for the new width.
+     *
+     * The whole reason the layout keeps its rows rather than placing them once:
+     * without this there is nothing to recompute and the window cannot usefully
+     * be dragged at all.
+     */
+    @Override
+    public void resize(Coord sz) {
+        if (lay == null) { super.resize(sz); return; }
+        Coord want = sz.max(new Coord(lay.minWidth(), UI.scale(120)));
+        int h = lay.reflow(want.x - (2 * lay.pad));
+        super.resize(new Coord(want.x, Math.max(want.y, h)));
     }
 
     // ── running the job ───────────────────────────────────────────────────────
