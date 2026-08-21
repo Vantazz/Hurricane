@@ -132,6 +132,19 @@ public class Upkeep {
             say("Upkeep: couldn't reach the water area.", Color.RED);
             return false;
         }
+        // goTo aims at the middle of the marked rectangle and stops there. The
+        // script needs to be standing ON water or within a tile of a barrel, so
+        // arriving "at" the area is not close enough -- which is exactly what
+        // "You must be on a water tile or next to a water barrel" was saying.
+        Gob barrel = nearestBarrel();
+        if (barrel != null) {
+            status("Stepping up to the barrel...");
+            haven.automated.bot.Approach.to(gui, steer, barrel, this::status, null);
+        }
+        // The script clicks the world, so anything still in hand turns those
+        // clicks into that action instead.
+        haven.automated.bot.Act.clearCursor(gui);
+
         // The filling itself is the standalone Refill Water Containers script,
         // not the copy in bots/WaterRefill.
         //
@@ -152,6 +165,37 @@ public class Upkeep {
             return false;
         }
         return true;
+    }
+
+    /** How far from the marked water a barrel may be and still be the one meant. */
+    public double barrelSearchTiles = 12;
+
+    /**
+     * The nearest water barrel, or null if there is none in reach.
+     *
+     * A barrel with something other than water in it is still a barrel by
+     * resource name, so the script does its own checking of the contents; this
+     * only has to get the character close enough for it to look.
+     */
+    private Gob nearestBarrel() {
+        Gob me = gui.map.player();
+        if (me == null) return null;
+        double reach = barrelSearchTiles * MCache.tilesz.x;
+        Gob best = null;
+        double bd = Double.MAX_VALUE;
+        java.util.List<Gob> snap = new java.util.ArrayList<>();
+        synchronized (gui.ui.sess.glob.oc) {
+            for (Gob g : gui.ui.sess.glob.oc) snap.add(g);
+        }
+        for (Gob g : snap) {
+            try {
+                Resource res = g.getres();
+                if (res == null || !res.name.startsWith("gfx/terobjs/barrel")) continue;
+                double d = g.rc.dist(me.rc);
+                if ((d < reach) && (d < bd)) { bd = d; best = g; }
+            } catch (Loading ignored) {}
+        }
+        return best;
     }
 
     // ── Container census ─────────────────────────────────────────────────────
