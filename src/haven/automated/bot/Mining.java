@@ -746,6 +746,8 @@ public class Mining {
      * already happening, and the cancellation then reads as another stop.
      */
     public int idleGraceMs = 9000;
+    /** Below this stamina the game refuses the work, so stop asking. */
+    public double tooTiredBelow = 0.30;
 
     /**
      * The meters, and a way to top them up. Set by the bot that owns this.
@@ -843,6 +845,13 @@ public class Mining {
         try {
             while (!floor(wall)) {
                 if (issued >= maxRestarts || System.currentTimeMillis() > by) return false;
+                // Too tired is not a thing another swing fixes. Stop, so the
+                // job can decide what to do, instead of re-issuing into a
+                // refusal every eight seconds.
+                if ((stamina != null) && (stamina.getAsDouble() < tooTiredBelow)) {
+                    say("    too tired to mine " + wall.x + "," + wall.y + " --" + meters());
+                    return false;
+                }
                 issued++;
                 // No right-click here. It cancels whatever is running, and if
                 // the idle read above was wrong that cancels the very mining
@@ -859,6 +868,17 @@ public class Mining {
                 // It stopped with the wall still standing. Before asking it to
                 // swing again at an empty stamina bar, go and fill it.
                 if (recover != null) {
+                    // Come out of mining state BEFORE recovering. Recovery
+                    // walks to the water, and this is inside the try, so the
+                    // finally that tears the selection down has not run and
+                    // cannot: the action is still armed and the selection still
+                    // live. A walk issued from here goes out mid-mine, which is
+                    // why the first trip for water worked (it came from the
+                    // round loop, not from in here) and every later one had the
+                    // character standing still with the pickaxe out.
+                    gui.map.botCancelSelection();
+                    AUtils.rightClick(gui);
+                    wait.until(() -> !working(), 3000);
                     if (!recover.getAsBoolean()) {
                         say("    cannot recover to keep mining " + wall.x + "," + wall.y + " --" + meters());
                         return false;
