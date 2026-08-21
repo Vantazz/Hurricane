@@ -785,25 +785,32 @@ public class Mining {
         long lastBusy = lastProgress;
         int bars = 0;
         boolean barUp = false;
+        double lastVal = -1;
         while (System.currentTimeMillis() <= by) {
             if (wait.until(() -> floor(wall), 200)) return true;
-            // A new bar starting is the one unambiguous sign of progress. The
-            // pose only says it is holding a pick, which it goes on doing while
-            // nothing whatever is happening.
-            boolean nowBar = (gui.prog != null);
-            if (nowBar && !barUp) {
-                bars++;
-                lastProgress = System.currentTimeMillis();
-            }
-            barUp = nowBar;
             long now = System.currentTimeMillis();
+
+            // Progress is the bar's VALUE moving, not the bar appearing.
+            //
+            // Counting only the null -> non-null transition meant one long bar,
+            // or bars replacing each other without a gap between, registered
+            // exactly once. After that nothing ever refreshed the timer and the
+            // stall fired on a wall that was being mined the whole time -- at
+            // full stamina, with the character still swinging, which is a wall
+            // abandoned for no reason and a walk away mid-swing.
+            GameUI.Progress prog = gui.prog;
+            boolean nowBar = (prog != null);
+            double val = nowBar ? prog.prog : -1;
+            if (nowBar && !barUp) bars++;
+            if (nowBar && (val != lastVal)) lastProgress = now;
+            lastVal = val;
+            barUp = nowBar;
+
             if (working()) lastBusy = now;
-            // Two ways to be stopped: gone idle, or busy-looking but getting
-            // nowhere. Both are measured from the last actual progress, so a
-            // wall that keeps producing bars is never abandoned for taking long.
+            // Idle for long enough, or visibly busy but the bar has not moved.
             if (((now - lastBusy) >= idleGraceMs) || ((now - lastProgress) >= stallMs)) {
                 say("    stalled on " + wall.x + "," + wall.y + " after " + bars + " bar(s), "
-                    + ((now - lastProgress) / 1000) + "s since the last one --" + meters());
+                    + ((now - lastProgress) / 1000) + "s since the bar last moved --" + meters());
                 return false;
             }
         }
