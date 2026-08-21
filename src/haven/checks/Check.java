@@ -38,6 +38,7 @@ public abstract class Check {
         new MiningCheck(),
         new LandSurveyCheck(),
         new MemoryCheck(),
+        new NeedsCheck(),
     };
 
     private int fails = 0, ran = 0;

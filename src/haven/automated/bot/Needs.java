@@ -27,6 +27,17 @@ public class Needs {
     /** Where to drink, and where the food is kept. */
     public static Anchor water, food;
 
+    /**
+     * The same two, for mining.
+     *
+     * Mining happens levels down and hundreds of tiles along a tunnel, so the
+     * well and larder the surface bots use are not somewhere a miner can
+     * reasonably go for a drink -- the trip is longer than the work. These are
+     * optional: unset, a miner falls back to the ordinary ground, so nothing
+     * has to be marked twice for anyone who does not need it.
+     */
+    public static Anchor mineWater, mineFood;
+
     private static boolean loaded = false;
 
     public static synchronized void load(GameUI gui) {
@@ -41,6 +52,8 @@ public class Needs {
                 if (a == null) continue;
                 if ("water".equals(a.name)) water = a;
                 else if ("food".equals(a.name)) food = a;
+                else if ("mine water".equals(a.name)) mineWater = a;
+                else if ("mine food".equals(a.name)) mineFood = a;
             }
         } catch (Exception e) {
             // A missing or malformed file is an unset mark, not a failure.
@@ -53,6 +66,8 @@ public class Needs {
         try (PrintWriter out = new PrintWriter(new FileWriter(f))) {
             if (water != null) out.println(water.store());
             if (food != null) out.println(food.store());
+            if (mineWater != null) out.println(mineWater.store());
+            if (mineFood != null) out.println(mineFood.store());
         } catch (Exception e) {
         }
     }
@@ -94,6 +109,16 @@ public class Needs {
 
     public static MarkedArea foodArea(GameUI gui) {
         return asArea(gui, food, MarkedArea.Type.FOOD);
+    }
+
+    /** Where a miner drinks: its own ground if marked, otherwise everyone else's. */
+    public static MarkedArea mineWaterArea(GameUI gui) {
+        return asArea(gui, (mineWater != null) ? mineWater : water, MarkedArea.Type.WATER);
+    }
+
+    /** Where a miner eats: its own ground if marked, otherwise everyone else's. */
+    public static MarkedArea mineFoodArea(GameUI gui) {
+        return asArea(gui, (mineFood != null) ? mineFood : food, MarkedArea.Type.FOOD);
     }
 
     /** For a debug panel: where these are, in a few words. */

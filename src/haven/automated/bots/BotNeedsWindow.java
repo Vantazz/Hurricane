@@ -28,7 +28,7 @@ import java.awt.Color;
  */
 public class BotNeedsWindow extends Window {
     private final GameUI gui;
-    private final Label waterLbl, foodLbl, statusLbl;
+    private final Label waterLbl, foodLbl, mineWaterLbl, mineFoodLbl, statusLbl;
 
     public BotNeedsWindow(GameUI gui) {
         super(UI.scale(new Coord(380, 210)), "Bot Needs");
@@ -52,6 +52,10 @@ public class BotNeedsWindow extends Window {
         waterLbl = add(new Label(""), new Coord(0, y));
         y += UI.scale(16);
         foodLbl = add(new Label(""), new Coord(0, y));
+        y += UI.scale(16);
+        mineWaterLbl = add(new Label(""), new Coord(0, y));
+        y += UI.scale(16);
+        mineFoodLbl = add(new Label(""), new Coord(0, y));
         y += UI.scale(22);
 
         add(new Button(UI.scale(170), "Mark water",
@@ -67,6 +71,26 @@ public class BotNeedsWindow extends Window {
         add(new Button(UI.scale(170), "Clear food",
                        () -> { Needs.food = null; done(); }),
             new Coord(UI.scale(180), y));
+        y += UI.scale(30);
+
+        add(new Label("Mining is levels down and a long tunnel away. Mark its own:"),
+            new Coord(0, y));
+        y += UI.scale(20);
+        add(new Button(UI.scale(170), "Mark mine water",
+                       () -> mark("mine water", a -> { Needs.mineWater = a; done(); })),
+            new Coord(0, y));
+        add(new Button(UI.scale(170), "Mark mine food",
+                       () -> mark("mine food", a -> { Needs.mineFood = a; done(); })),
+            new Coord(UI.scale(180), y));
+        y += UI.scale(28);
+        add(new Button(UI.scale(170), "Clear mine water",
+                       () -> { Needs.mineWater = null; done(); }), new Coord(0, y));
+        add(new Button(UI.scale(170), "Clear mine food",
+                       () -> { Needs.mineFood = null; done(); }),
+            new Coord(UI.scale(180), y));
+        y += UI.scale(24);
+        add(new Label("Left unmarked, the miner uses the ordinary water and food above."),
+            new Coord(0, y));
         y += UI.scale(30);
 
         add(new Label("Water is where bots drink and refill containers."),
@@ -104,6 +128,10 @@ public class BotNeedsWindow extends Window {
     private void refresh() {
         waterLbl.settext("water: " + where(Needs.water));
         foodLbl.settext("food:  " + where(Needs.food));
+        mineWaterLbl.settext("mine water: " + where(Needs.mineWater)
+            + ((Needs.mineWater == null) ? " (using the one above)" : ""));
+        mineFoodLbl.settext("mine food:  " + where(Needs.mineFood)
+            + ((Needs.mineFood == null) ? " (using the one above)" : ""));
     }
 
     /** Where a mark is, and whether it resolves on the level we are on. */

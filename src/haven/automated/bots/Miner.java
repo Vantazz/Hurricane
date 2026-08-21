@@ -64,6 +64,15 @@ public class Miner extends Bot {
 
     public void run() {
         rig();
+        // rig() points upkeep at the shared water and food. A miner is levels
+        // down and a long tunnel from those, so it uses its own if any are
+        // marked -- Needs falls back to the shared ones when they are not.
+        haven.automated.bot.Needs.load(gui);
+        upkeep.waterArea = haven.automated.bot.Needs.mineWaterArea(gui);
+        upkeep.foodArea = haven.automated.bot.Needs.mineFoodArea(gui);
+        if (upkeep.waterArea == null) warn("no water marked -- it will stop when it gets thirsty");
+        if (upkeep.foodArea == null) warn("no food marked -- it will stop when it runs out of energy");
+
         // Upkeep only exists after rig(). Hand the safety model the meters so a
         // stall can say why, and a way to top up so it can carry on.
         cave.stamina = () -> upkeep.stamina();
