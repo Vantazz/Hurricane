@@ -3545,6 +3545,27 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
 	 * Used by MinesweeperBot after activating the mine action.
 	 * @return true if the sel was sent, false if timed out waiting for selection mode.
 	 */
+	/**
+	 * Tear down a tile selection the bot started.
+	 *
+	 * A Selector is created when the server sends "sel", and is only ever
+	 * cleared by "sel" false or by destroy(). It holds a UI grab for its whole
+	 * life. Nothing in the bot did either, so once it had selected a tile to
+	 * mine it stayed in selection mode indefinitely -- which is a state it can
+	 * enter and has no way out of.
+	 *
+	 * @return true if there was one to cancel.
+	 */
+	public boolean botCancelSelection() {
+		synchronized(this) {
+			if(selection == null)
+				return(false);
+			selection.destroy();
+			selection = null;
+			return(true);
+		}
+	}
+
 	public boolean botMineSelectTile(Coord wallTile, long timeoutMs) throws InterruptedException {
 		long deadline = System.currentTimeMillis() + timeoutMs;
 		while (System.currentTimeMillis() < deadline) {

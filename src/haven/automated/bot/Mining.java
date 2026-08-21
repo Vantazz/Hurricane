@@ -869,6 +869,10 @@ public class Mining {
                 // stamina. Round again and order it once more.
             }
         } finally {
+            // Leave selection mode behind, whatever happened. The right-click
+            // alone never did it: the Selector is client-side state holding a
+            // UI grab, and only destroying it takes it down.
+            gui.map.botCancelSelection();
             AUtils.rightClick(gui);
         }
         boolean read = sweep(wall, wait);

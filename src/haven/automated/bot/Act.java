@@ -571,6 +571,13 @@ public class Act {
         // With an action armed, left-click performs it and right-click puts it
         // down. Aimed at where the character already is, so that if it somehow
         // arrives as a movement instruction it asks for no movement.
+        // A tile selection is client-side state with a UI grab, and no click
+        // of any kind takes it down -- only destroying it does.
+        try {
+            if((gui.map != null) && gui.map.botCancelSelection())
+                gui.ui.msg("bot: cancelled a leftover tile selection");
+        } catch(RuntimeException e) {
+        }
         try {
             Gob me = (gui.map == null) ? null : gui.map.player();
             Coord2d at = (me == null) ? null : me.rc;
