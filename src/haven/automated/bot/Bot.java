@@ -397,11 +397,13 @@ public abstract class Bot implements Runnable, Wait.Check {
             trace(who + ": a flower menu was open — closing it");
             act.clearMenu();
         }
-        if (act.armed() && !Act.holdingLoad(gui)) {
-            String was = act.cursorName();
-            boolean cleared = Act.clearCursor(gui);
-            trace(who + ": an action was armed (" + was + ") — put it down: " + cleared
-                  + (cleared ? "" : " (cursor is still " + act.cursorName() + ")"));
+        // Unconditionally, not when something thinks the cursor looks armed.
+        // Both this and clearCursor used to gate on checkCursorImage, so an
+        // action it failed to recognise meant no right-click was sent at all --
+        // and the walk went out with a pickaxe in hand. A right-click on empty
+        // ground costs nothing; missing one costs the whole walk.
+        if (!Act.holdingLoad(gui)) {          // a held load is not an action
+            Act.disarm(gui);
         }
     }
 
