@@ -717,8 +717,6 @@ public class Mining {
         return null;
     }
 
-    /** Re-issue the action at most this many times before giving up on a wall. */
-    public int maxRestarts = 5;
     /**
      * Give up on a wall after this long with <b>no new progress bar</b>, in ms.
      *
@@ -741,9 +739,9 @@ public class Mining {
      *
      * Deliberately long. The character mines on by itself, bar after bar, and
      * there is a gap between bars where nothing is running and the pose can
-     * lapse. Reading one of those gaps as "it has finished" and re-issuing the
-     * action does not restart anything — it <i>cancels</i> the mining that was
-     * already happening, and the cancellation then reads as another stop.
+     * lapse. Calling one of those gaps "finished" only ends the watch early;
+     * nothing re-orders the action, so a wall is never interrupted by this
+     * being wrong — it just gets reported as stalled sooner than it should be.
      */
     public int idleGraceMs = 9000;
     /** Below this stamina the game refuses the work, so stop asking. */
@@ -822,10 +820,10 @@ public class Mining {
      * first — walks off mid-wall and starts swinging at the next tile while the
      * character is still busy on this one.
      *
-     * So the action is issued once and then simply watched. It is re-issued
-     * only if the character genuinely stops with the wall still standing, and
-     * even then only after {@link #idleGraceMs}, because re-issuing on top of
-     * mining that is still going cancels it.
+     * So the action is issued once and then simply watched, and it is never
+     * issued a second time. A second order interrupts the bar that is running,
+     * so anything that re-orders on suspicion of having stopped will break the
+     * mining it meant to continue. Stopping is reported, not answered.
      *
      * Checks {@link #mineable} once more on the way in. The tile was chosen
      * before the walk, and the walk takes seconds — long enough for a support
@@ -840,54 +838,31 @@ public class Mining {
         MenuGrid.Pagina pag = minePagina();
         if (pag == null) return false;
 
+        if ((stamina != null) && (stamina.getAsDouble() < tooTiredBelow)) {
+            say("    too tired to mine " + wall.x + "," + wall.y + " --" + meters());
+            return false;
+        }
+
         long by = System.currentTimeMillis() + wallTimeoutMs;
-        int issued = 0;
         try {
-            while (!floor(wall)) {
-                if (issued >= maxRestarts || System.currentTimeMillis() > by) return false;
-                // Too tired is not a thing another swing fixes. Stop, so the
-                // job can decide what to do, instead of re-issuing into a
-                // refusal every eight seconds.
-                if ((stamina != null) && (stamina.getAsDouble() < tooTiredBelow)) {
-                    say("    too tired to mine " + wall.x + "," + wall.y + " --" + meters());
-                    return false;
-                }
-                issued++;
-                // No right-click here. It cancels whatever is running, and if
-                // the idle read above was wrong that cancels the very mining
-                // this is trying to continue -- which is how a wall gets
-                // restarted forever and never finishes.
-                if (issued > 1)
-                    say("    re-issuing on " + wall.x + "," + wall.y + " (attempt " + issued + ")");
-                pag.button().use(new MenuGrid.Interaction());
-                if (!gui.map.botMineSelectTile(wall, 3000)) return false;
-                // It may never start, or the wall may go before anything is
-                // looked at if this was the last bar of all.
-                if (!wait.until(() -> working() || floor(wall), 8000)) continue;
-                if (untilGone(wall, wait, by)) break;
-                // It stopped with the wall still standing. Before asking it to
-                // swing again at an empty stamina bar, go and fill it.
-                if (recover != null) {
-                    // Come out of mining state BEFORE recovering. Recovery
-                    // walks to the water, and this is inside the try, so the
-                    // finally that tears the selection down has not run and
-                    // cannot: the action is still armed and the selection still
-                    // live. A walk issued from here goes out mid-mine, which is
-                    // why the first trip for water worked (it came from the
-                    // round loop, not from in here) and every later one had the
-                    // character standing still with the pickaxe out.
-                    gui.map.botCancelSelection();
-                    AUtils.rightClick(gui);
-                    wait.until(() -> !working(), 3000);
-                    if (!recover.getAsBoolean()) {
-                        say("    cannot recover to keep mining " + wall.x + "," + wall.y + " --" + meters());
-                        return false;
-                    }
-                    say("    topped up, resuming " + wall.x + "," + wall.y + " --" + meters());
-                }
-                // Stopped early with the wall still up: interrupted, or out of
-                // stamina. Round again and order it once more.
+            // Ordered once, and never again.
+            //
+            // The character works through a wall by itself, bar after bar. A
+            // second order interrupts the bar that is running, so a loop that
+            // re-orders whenever it thinks mining has stopped is a loop that
+            // stops it -- and that is what this did, up to five times a wall,
+            // breaking the very bars it was trying to continue.
+            //
+            // If it stops on its own that is information about the world --
+            // tired, interrupted, blocked -- not a prompt to swing again. Say
+            // so and let the job decide what to do about it.
+            pag.button().use(new MenuGrid.Interaction());
+            if (!gui.map.botMineSelectTile(wall, 3000)) return false;
+            if (!wait.until(() -> working() || floor(wall), 8000)) {
+                say("    " + wall.x + "," + wall.y + " never started --" + meters());
+                return false;
             }
+            if (!untilGone(wall, wait, by)) return false;
         } finally {
             // Leave selection mode behind, whatever happened. The right-click
             // alone never did it: the Selector is client-side state holding a
