@@ -1283,6 +1283,25 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
 	return(ret);
     }
 
+    /**
+     * How wide the shadowed box has to be to cover what is drawn.
+     *
+     * The stock value was a flat 750 world units -- about 68 tiles -- which
+     * just covers the stock view of 2 cuts. Draw further than that and the
+     * ground beyond the box falls outside the shadow map entirely, which is
+     * the hard light/dark boundary, and because the box is placed along the
+     * light direction and only re-centred once the player has moved 50 units,
+     * that boundary sits off to one side rather than around the character.
+     *
+     * Scaled with the view distance, it covers whatever is being drawn. The
+     * cost is spreading the same shadow resolution over more ground, so
+     * shadows soften as the view grows.
+     */
+    private int shadowext() {
+	return((int)Math.ceil(((view * 2) + 1) * MCache.cutsz.x * MCache.tilesz.x * 0.55));
+    }
+
+    private int smapext = 0;
     private Coord3f smapcc = null;
     private ShadowMap.ShadowList slist = null;
     private ShadowMap smap = null;
@@ -1303,17 +1322,17 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
 		if(instancer == null)
 		    return;
 		slist = new ShadowMap.ShadowList(instancer);
-		smap = new ShadowMap(new Coord(sdwres, sdwres), 750, 5000, 1);
-	    } else if(smap.lbuf.w != sdwres) {
+		smap = new ShadowMap(new Coord(sdwres, sdwres), smapext = shadowext(), 5000, 1);
+	    } else if((smap.lbuf.w != sdwres) || (smapext != shadowext())) {
 		smap.dispose();
-		smap = new ShadowMap(new Coord(sdwres, sdwres), 750, 5000, 1);
+		smap = new ShadowMap(new Coord(sdwres, sdwres), smapext = shadowext(), 5000, 1);
 		smapcc = null;
 		basic(ShadowMap.class, null);
 	    }
 	    smap = smap.light(light);
 	    boolean ch = false;
 	    double now = Utils.rtime();
-	    if((smapcc == null) || (smapcc.dist(cc) > 50)) {
+	    if((smapcc == null) || (smapcc.dist(cc) > Math.max(50, smapext / 20))) {
 		smapcc = cc;
 		ch = true;
 	    } else {
