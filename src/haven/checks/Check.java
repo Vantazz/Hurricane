@@ -41,6 +41,7 @@ public abstract class Check {
         new NeedsCheck(),
         new MinerCheck(),
         new SteerCheck(),
+        new CrossingCheck(),
     };
 
     private int fails = 0, ran = 0;

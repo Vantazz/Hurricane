@@ -925,24 +925,23 @@ public class Crossings {
      * happily store the barrel beside the cave mouth, and the traveller would
      * then look for a barrel to walk through.
      */
+    /**
+     * The doorway you are standing at, or "".
+     *
+     * Asks {@link Portals#nearby}, which resolves a building's DOOR rather than
+     * its centre. This used to measure to the gob centre, and a house's centre
+     * is nowhere near its door: the offsets in {@code BUILDINGS} run from two
+     * tiles for a log cabin to seven for a great hall, against a search radius
+     * of three and a half. So everything from a timber house upward reported no
+     * doorway on the departure side, and its crossing was refused -- while a log
+     * cabin, alone in being small enough, worked and made the rule look sound.
+     *
+     * The door arithmetic already existed and is used for walking up to one. It
+     * simply was not used here, so the two disagreed about where a house is.
+     */
     private String nearestGobRes(Coord2d at) {
-        double best = PORTAL_TILES * MCache.tilesz.x;
-        String name = "";
-        long self = gui.map.plgob;
-        for (Gob g : Utils.getAllGobs(gui)) {
-            if (g.id == self) continue;
-            double d = g.rc.dist(at);
-            if (d >= best) continue;
-            try {
-                Resource res = g.getres();
-                if (res == null || res.name == null) continue;
-                if (!Portals.isPortalRes(res.name)) continue;
-                best = d;
-                name = res.name;
-            } catch (Loading l) {
-            }
-        }
-        return name;
+        List<Portals.Portal> ps = Portals.nearby(gui, at, PORTAL_TILES * MCache.tilesz.x);
+        return ps.isEmpty() ? "" : ps.get(0).res;
     }
 
     // ── Where home is ────────────────────────────────────────────────────────
