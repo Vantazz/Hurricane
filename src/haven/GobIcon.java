@@ -915,10 +915,31 @@ public class GobIcon extends GAttrib {
 		nb = new NotifBox(w - pb.sz.x - UI.scale(15));
 		addhl(prev.pos("bl").adds(0, 2), w, prev = Frame.with(nb, false), pb);
 		if(conf.getmarkablep()) {
-		    add(new CheckBox("Place permanent marker")
+		    prev = add(new CheckBox("Place permanent marker")
 			.state(() -> conf.markset ? conf.mark : conf.getmarkp())
 			.set(andsave(val -> {conf.markset = true; conf.mark = val;})),
 			prev.pos("bl").adds(0, 5));
+		}
+		// Offered for every icon, unlike the one above.
+		//
+		// That one asks the server for a permanent marker, and the
+		// server only honours it for icons whose resource declares
+		// mm/mark -- which is why a burrow can be kept and a cave
+		// passage cannot. This one keeps the marker itself, so it can
+		// be offered for anything.
+		{
+		    String resnm = (conf.res != null) ? conf.res.name : conf.id.res;
+		    ACheckBox cb = add(new CheckBox("Remember on map (this client)")
+			.state(() -> IconMemory.wanted(resnm))
+			.set(val -> IconMemory.want(resnm, val)),
+			prev.pos("bl").adds(0, 5));
+		    cb.tooltip = RichText.render(
+			"Keep this icon on the map after the object unloads, so you can find it again." +
+			"\n" +
+			"\n$col[185,185,185]{Kept by the client, not the server: it writes a marker into your " +
+			"map file when it sees one. That is why this is offered for every icon, while " +
+			"\"Place permanent marker\" above only appears for the few the server will keep " +
+			"for you. Delete them like any other marker.}", UI.scale(320));
 		}
 		pack();
 	    }

@@ -568,6 +568,7 @@ public class MapWnd extends Window implements Console.Directory {
 	    }
 	}
 	view.markobjs();
+	rememberIcons();
 	if(visible) {
 	    if(mrefocus != null) {
 		for(Predicate<Marker> filter : Arrays.asList(pmarkers, smarkers)) {
@@ -1130,6 +1131,82 @@ public class MapWnd extends Window implements Console.Directory {
 	void remove() {
 	    if(slot != null)
 		slot.remove();
+	}
+    }
+
+    private double lastremember = 0;
+    /** How often to sweep the loaded gobs for icons worth keeping, in seconds. */
+    public double rememberEvery = 2.0;
+
+    /**
+     * Write a saved marker for any loaded gob whose icon the player asked to
+     * remember.
+     *
+     * This is the client-side counterpart of {@link #markobj}: same placement
+     * arithmetic, same duplicate check, but driven by what the player wants
+     * kept rather than by the server's {@code map-mark}. Only icons the server
+     * declares markable ever get that message, which is why a burrow stays on
+     * the map and a cave passage does not -- see {@link IconMemory}.
+     *
+     * Cheap enough to run on a timer: it does nothing at all unless something
+     * is actually remembered.
+     */
+    private void rememberIcons() {
+	if(IconMemory.count() == 0)
+	    return;
+	double now = Utils.rtime();
+	if(now - lastremember < rememberEvery)
+	    return;
+	lastremember = now;
+	if((ui == null) || (ui.sess == null) || (view == null) || (view.file == null))
+	    return;
+	List<Gob> gobs = new ArrayList<>();
+	try {
+	    OCache oc = ui.sess.glob.oc;
+	    synchronized(oc) {
+		for(Gob g : oc)
+		    gobs.add(g);
+	    }
+	} catch(RuntimeException e) {
+	    return;
+	}
+	for(Gob g : gobs) {
+	    try {
+		GobIcon icon = g.getattr(GobIcon.class);
+		if(icon == null)
+		    continue;
+		Resource res = icon.res.get();
+		if((res == null) || !IconMemory.wanted(res.name))
+		    continue;
+		Coord tc = g.rc.floor(tilesz);
+		MCache.Grid obg = ui.sess.glob.map.getgrid(tc.div(cmaps));
+		if(obg == null)
+		    continue;
+		if(!view.file.lock.writeLock().tryLock())
+		    return;
+		try {
+		    MapFile.GridInfo info = view.file.gridinfo.get(obg.id);
+		    if(info == null)
+			continue;
+		    Coord sc = tc.add(info.sc.sub(obg.gc).mul(cmaps));
+		    if(view.file.smarker(res.name, info.seg, sc) != null)
+			continue;         // already remembered, here
+		    String nm;
+		    try {
+			nm = GobIcon.getfac(res).create(wdgctx.curry(MapWnd.this), res, new MessageBuf(icon.sdt)).name();
+		    } catch(RuntimeException e) {
+			nm = res.basename();
+		    }
+		    view.file.add(new MapFile.SMarker(view.file, info.seg, sc, nm,
+						      IconMemory.idfor(res.name, info.seg, sc),
+						      new Resource.Saved(Resource.remote(), res.name, res.ver),
+						      icon.sdt));
+		} finally {
+		    view.file.lock.writeLock().unlock();
+		}
+	    } catch(Loading l) {
+	    } catch(RuntimeException e) {
+	    }
 	}
     }
 
