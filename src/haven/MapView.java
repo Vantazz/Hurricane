@@ -69,6 +69,31 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
      * ring of cuts to mesh, so the cost grows with the square.
      */
     public static int view = Utils.getprefi("viewdist", 2);
+
+    /**
+     * The black cel-shading edge drawn where depth or normals jump.
+     *
+     * It outlines objects, and it also outlines the place the ground stops --
+     * so the further terrain is drawn, the more of a hard dark rim there is
+     * around the loaded edge.
+     */
+    public static boolean outlines = Utils.getprefb("worldOutlines", true);
+    private RenderTree.Slot s_outlines = null;
+
+    /** Turn the outline pass on or off without a relog. */
+    public void setOutlines(boolean on) {
+	outlines = on;
+	Utils.setprefb("worldOutlines", on);
+	synchronized(this) {
+	    if(on) {
+		if(s_outlines == null)
+		    s_outlines = basic.add(new Outlines(false));
+	    } else if(s_outlines != null) {
+		s_outlines.remove();
+		s_outlines = null;
+	    }
+	}
+    }
     private Collection<Delayed> delayed = new LinkedList<Delayed>();
     private Collection<Delayed> delayed2 = new LinkedList<Delayed>();
     public Camera camera = restorecam();
@@ -617,7 +642,8 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
 	this.glob = glob;
 	this.cc = cc;
 	this.plgob = plgob;
-	basic.add(new Outlines(false));
+	if(outlines)
+	    s_outlines = basic.add(new Outlines(false));
 	basic.add(this.gobs = new Gobs());
 	basic.add(this.terrain = new Terrain());
 	this.clickmap = new ClickMap();

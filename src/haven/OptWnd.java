@@ -3999,6 +3999,7 @@ public class OptWnd extends Window {
 	private Button palisadesAndBrickWallsScaleResetButton;
 	public static CheckBox enableSkyboxCheckBox;
 
+	public static CheckBox worldOutlinesCheckBox;
 	public static HSlider viewDistanceSlider;
 	public static Label viewDistanceLabel;
 
@@ -4007,6 +4008,13 @@ public class OptWnd extends Window {
 		int across = ((MapView.view * 2) + 1) * haven.MCache.cutsz.x;
 		return(MapView.view + " (" + across + " tiles across)");
 	}
+
+	private static final Object worldOutlinesTooltip = RichText.render(
+		"The black edge drawn around objects and along cliffs." +
+		"\n" +
+		"\n$col[185,185,185]{It follows any sudden change in depth, which includes the place the " +
+		"loaded ground stops -- so the further terrain is drawn, the more of a hard dark rim " +
+		"there is around the edge of it.}", UI.scale(340));
 
 	private static final Object viewDistanceTooltip = RichText.render(
 		"How far out the ground is drawn, in map cuts of 25 tiles. 2 is the stock value." +
@@ -4071,6 +4079,19 @@ public class OptWnd extends Window {
 				Utils.setprefi("viewdist", 2);
 				viewDistanceLabel.settext("Terrain view distance: " + viewDistText());
 			}), leftColumn.pos("bl").adds(210, -20));
+
+			leftColumn = add(worldOutlinesCheckBox = new CheckBox("World Outlines"){
+				{a = Utils.getprefb("worldOutlines", true);}
+				public void changed(boolean val) {
+					if (ui != null && ui.gui != null && ui.gui.map != null)
+						ui.gui.map.setOutlines(val);
+					else {
+						MapView.outlines = val;
+						Utils.setprefb("worldOutlines", val);
+					}
+				}
+			}, leftColumn.pos("bl").adds(0, 8));
+			worldOutlinesCheckBox.tooltip = worldOutlinesTooltip;
 
 			leftColumn = add(flatWorldCheckBox = new CheckBox("Flat World"){
 				{a = Utils.getprefb("flatWorld", false);}
