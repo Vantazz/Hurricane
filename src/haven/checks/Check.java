@@ -40,6 +40,7 @@ public abstract class Check {
         new MemoryCheck(),
         new NeedsCheck(),
         new MinerCheck(),
+        new SteerCheck(),
     };
 
     private int fails = 0, ran = 0;

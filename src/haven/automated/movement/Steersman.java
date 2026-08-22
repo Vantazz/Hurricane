@@ -67,7 +67,26 @@ public class Steersman {
     /** Local window half-width in tiles. */
     public int localRadiusTiles = 28;
     /** How far ahead along the plan to aim the click. */
-    public double carrotTiles = 4;
+    /**
+     * How far ahead along the plan to aim the click.
+     *
+     * Was four tiles, which meant a click roughly twice a second: the carrot
+     * slid forward as fast as the character walked, so the aim had always
+     * drifted past the re-click threshold by the next control tick. Every one
+     * of those clicks cancels whatever action is running, and drinking never
+     * survived a walk.
+     *
+     * The length was never what kept the walk safe -- string pulling is. The
+     * aim only advances while line of sight to it holds, so a twenty-tile aim
+     * is a twenty-tile straight walk the character can actually take, and the
+     * plan is still rebuilt ten times a second underneath it. What the short
+     * click bought was that a stale order could not run for long; that is now
+     * bought properly, by checking each tick whether the order still holds.
+     *
+     * Kept inside the local window so the aim is always somewhere Nav can
+     * still see well enough to judge.
+     */
+    public double carrotTiles = 20;
     /** Arrival tolerance. */
     public double arriveTolTiles = 2;
     /** Judge arrival by where the LOAD is, not the puller. For callers whose
@@ -138,6 +157,10 @@ public class Steersman {
     private Coord2d lastClick = null;
     private long lastClickAt = 0;
     private int deadClicks = 0;
+    /** This tick's Nav and hazard distance, so {@link #steer} can ask whether
+     *  the order it already gave is still a good one. */
+    private Nav holdNav = null;
+    private double holdHazardTiles = Double.POSITIVE_INFINITY;
 
     private Coord2d progressFrom = null;
     private long progressSince = 0;
@@ -178,6 +201,17 @@ public class Steersman {
     /** Consecutive clicks at the same spot with no movement before we stop
      *  believing that spot is reachable and aim elsewhere. */
     private static final int DEAD_CLICK_LIMIT = 3;
+    /** Re-aim once the standing order has this little left to run. Short
+     *  enough that the next order is issued before the character stops, so
+     *  the walk stays continuous. */
+    private static final double FINISH_TILES = 4.0;
+    /** How far the new aim may sit off the line we are already walking before
+     *  it counts as a different route rather than more of this one. */
+    private static final double HOLD_DRIFT_TILES = 2.0;
+    /** Fine control resumes this far outside the hard hazard ring. Nothing is
+     *  held near an animal: the order would keep running for a couple of
+     *  seconds, and two seconds is the whole reaction budget. */
+    private static final double HOLD_HAZARD_MARGIN = 10.0;
     /** Progress is judged over this window. */
     private static final long PROGRESS_WINDOW_MS = 2_500;
     private static final double PROGRESS_MIN_TILES = 1.0;
@@ -1900,6 +1934,8 @@ public class Steersman {
         // Objective selection. Fleeing is the same search with a different
         // target, not a separate mode with its own machinery.
         double nearest = nearestHazardTiles(hazards, pos);
+        holdNav = nav;
+        holdHazardTiles = nearest;
         if (!fleeing && nearest < hardTiles + FLEE_ENTER_PAST_HARD) fleeing = true;
         else if (fleeing && nearest > hardTiles + FLEE_EXIT_PAST_HARD) fleeing = false;
         double danger = nav.hazardAt(pos);
@@ -2429,6 +2465,59 @@ public class Steersman {
      * is old, or we've stopped. Re-clicking every tick would flood the server for
      * no benefit — the character keeps walking toward the last click on its own.
      */
+    /**
+     * Is the order we already gave still worth leaving alone?
+     *
+     * The character walks toward the last click on its own. Every replacement
+     * click cancels the action in progress, so an order that is still correct
+     * is worth far more than a marginally better one, and the question is not
+     * "where would I aim now" but "has anything happened that the standing
+     * order does not account for".
+     *
+     * Four things end it, and each is a real change rather than a threshold on
+     * the aim: the walk is nearly done, something has come between us and the
+     * spot, a hazard has come near, or the route has bent away from the line
+     * we are on.
+     *
+     * Static and free of client state so it can be checked; see
+     * {@code haven.checks.SteerCheck}.
+     *
+     * @param aim     where we would click if we were clicking now
+     * @param clicked where we told the character to go last time
+     * @param clear   line of sight from here to {@code clicked} is still free
+     * @param hazardTiles distance to the nearest hazard, in tiles
+     * @param hazardRing  inside this, fine control resumes
+     */
+    static boolean holdOrder(Coord2d me, Coord2d aim, Coord2d clicked,
+                             boolean moving, boolean hauling, boolean clear,
+                             double hazardTiles, double hazardRing) {
+        if (me == null || aim == null || clicked == null) return false;
+        // Not moving is the plainest evidence the order is finished or was
+        // refused; either way it is not running any more.
+        if (!moving) return false;
+        // A cart is steered, not sent. Its whole control problem is the angle
+        // between the puller and the load, which changes continuously.
+        if (hauling) return false;
+        if (!clear) return false;
+        if (hazardTiles < hazardRing) return false;
+        if (me.dist(clicked) <= FINISH_TILES * TILE) return false;
+
+        double ax = aim.x - me.x, ay = aim.y - me.y;
+        double cx = clicked.x - me.x, cy = clicked.y - me.y;
+        // Ahead, not behind. A plan that has doubled back leaves the old click
+        // on the same infinite line as the new aim, and would otherwise read as
+        // perfect agreement while pointing the opposite way.
+        if ((ax * cx) + (ay * cy) <= 0) return false;
+        double len = Math.hypot(ax, ay);
+        if (len < 1e-6) return false;
+        // Sideways offset, not distance. The carrot slides forward as we walk,
+        // so it is always further from the last click than it was -- distance
+        // cannot tell more-of-the-same-road from a different road. Offset from
+        // the line can: rounding a corner swings the aim off it, and that is
+        // exactly the moment to re-issue.
+        return (Math.abs((ay * cx) - (ax * cy)) / len) <= HOLD_DRIFT_TILES * TILE;
+    }
+
     private void steer(Coord2d to) {
         long now = System.currentTimeMillis();
         Gob me = gui.map.player();
@@ -2440,6 +2529,14 @@ public class Steersman {
         // a wasted round trip into nothing at all.
         if (me != null && me.rc != null && me.rc.dist(to) < MIN_CLICK) return;
         boolean moving = (me != null) && (me.getattr(Moving.class) != null);
+        // Let a good order run. This is what keeps a walk down to one click
+        // every dozen tiles or so instead of two a second, and it is the
+        // difference between drinking on the move and never finishing a sip.
+        if (me != null && me.rc != null && lastClick != null
+            && holdOrder(me.rc, to, lastClick, moving, profile.cart != null,
+                         (holdNav == null) || holdNav.losFree(me.rc, lastClick),
+                         holdHazardTiles, hardTiles + HOLD_HAZARD_MARGIN))
+            return;
         // Any change of aim counts while hauling. The distance threshold exists
         // to stop a jittering carrot being re-clicked every tick; a waypoint is
         // not a carrot — it is a decision, and consecutive corners are often
