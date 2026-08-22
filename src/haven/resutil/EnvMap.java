@@ -60,6 +60,9 @@ public class EnvMap extends State {
 
     private static final ShaderMacro shader = prog -> {
 	prog.dump = true;
+	/* Created before the value-block locks; see SkyBoxSprite. */
+	Homo3D.fragedir(prog.fctx);
+	Homo3D.frageyen(prog.fctx);
 	FragColor.fragcol(prog.fctx).mod(in -> {
 		return(add(in, mul(textureCube(csky.ref(), neg(mul(icam.ref(),
 								   reflect(Homo3D.fragedir(prog.fctx).depref(),

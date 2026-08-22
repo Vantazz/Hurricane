@@ -139,7 +139,16 @@ public class SkyBoxSprite extends Sprite {
 
 		private ShaderMacro shader = new ShaderMacro() {
 			public void modify(final ProgramContext prog) {
+				/* Both of these are referenced from inside the fragcol modifier
+				 * below, which runs with the value-block locked for construction;
+				 * creating a value at that point throws. Create them here, before
+				 * the lock, and let the modifier merely refer to them. BumpMap and
+				 * WaterTile do the same. The skybox only ever did it for edir, so
+				 * it crashed whenever nothing else in the program had already
+				 * needed the eye-space normal -- which is the case under per-vertex
+				 * lighting, since only the per-fragment Phong asks for it. */
 				Homo3D.fragedir(prog.fctx);
+				Homo3D.frageyen(prog.fctx);
 				FragColor.fragcol(prog.fctx).mod(in -> mul(in, textureCube(ssky.ref(), mul(icam.ref(), reflect(Homo3D.fragedir(prog.fctx).depref(), Homo3D.frageyen(prog.fctx).depref())))),0);
 			}
 		};
