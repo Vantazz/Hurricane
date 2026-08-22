@@ -811,6 +811,15 @@ public class GobIcon extends GAttrib {
 						}
 					}.state(() -> icon.conf.show).settip("Show icon on map"),
 				prev.c.x - UI.scale(2) - (sz.y / 2), sz.y / 2, 0.5, 0.5);
+		    // Third box: keep this icon on the map after its object
+		    // unloads. Client-side, so it is offered for every icon --
+		    // see IconMemory for why the server-side one is not.
+		    String resnm = (icon.conf.res != null) ? icon.conf.res.name : icon.conf.id.res;
+		    prev = adda(new CheckBox("")
+				.state(() -> IconMemory.wanted(resnm))
+				.set(val -> IconMemory.want(resnm, val))
+				.settip("Remember on map after it unloads"),
+				prev.c.x - UI.scale(2) - (sz.y / 2), sz.y / 2, 0.5, 0.5);
 		    add(SListWidget.IconText.of(Coord.of(prev.c.x - UI.scale(2), sz.y), item.conf.icon::image, item.conf.icon::name), Coord.z);
 		}
 	    }

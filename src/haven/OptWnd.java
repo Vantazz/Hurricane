@@ -3999,6 +3999,27 @@ public class OptWnd extends Window {
 	private Button palisadesAndBrickWallsScaleResetButton;
 	public static CheckBox enableSkyboxCheckBox;
 
+	public static HSlider viewDistanceSlider;
+	public static Label viewDistanceLabel;
+
+	/** The slider is in cuts; players think in tiles. */
+	private static String viewDistText() {
+		int across = ((MapView.view * 2) + 1) * haven.MCache.cutsz.x;
+		return(MapView.view + " (" + across + " tiles across)");
+	}
+
+	private static final Object viewDistanceTooltip = RichText.render(
+		"How far out the ground is drawn, in map cuts of 25 tiles. 2 is the stock value." +
+		"\n" +
+		"\n$col[185,185,185]{Terrain is fetched on demand -- the client asks the server for the ground " +
+		"it is about to draw -- so raising this simply asks for more. Whether it arrives is the " +
+		"server's decision; if the extra ring stays black, it is declining." +
+		"\n" +
+		"\nThis does NOT affect how far you can see creatures, players or objects. Those are pushed by " +
+		"the server on its own schedule and no client setting widens them." +
+		"\n" +
+		"\nEach step out adds a ring of terrain to build, so cost grows with the square.}", UI.scale(340));
+
 	public class WorldGraphicsSettingsPanel extends Panel {
 
 		public WorldGraphicsSettingsPanel(Panel back) {
@@ -4032,6 +4053,25 @@ public class OptWnd extends Window {
 				}
 			}), leftColumn.pos("bl").adds(210, -20));
 			nightVisionResetButton.tooltip = resetButtonTooltip;
+			leftColumn = add(viewDistanceLabel = new Label("Terrain view distance: " + viewDistText()),
+					 leftColumn.pos("bl").adds(12, 8));
+			viewDistanceLabel.tooltip = viewDistanceTooltip;
+			leftColumn = add(viewDistanceSlider = new HSlider(UI.scale(200), 1, 8, MapView.view) {
+				public void changed() {
+					MapView.view = val;
+					Utils.setprefi("viewdist", val);
+					if(viewDistanceLabel != null)
+						viewDistanceLabel.settext("Terrain view distance: " + viewDistText());
+				}
+			}, leftColumn.pos("bl").adds(0, 4));
+			viewDistanceSlider.tooltip = viewDistanceTooltip;
+			add(new Button(UI.scale(70), "Reset", false).action(() -> {
+				viewDistanceSlider.val = 2;
+				MapView.view = 2;
+				Utils.setprefi("viewdist", 2);
+				viewDistanceLabel.settext("Terrain view distance: " + viewDistText());
+			}), leftColumn.pos("bl").adds(210, -20));
+
 			leftColumn = add(flatWorldCheckBox = new CheckBox("Flat World"){
 				{a = Utils.getprefb("flatWorld", false);}
 				public void changed(boolean val) {
