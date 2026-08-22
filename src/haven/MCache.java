@@ -1065,13 +1065,28 @@ public class MCache implements MapSource {
     public Collection<OverlayInfo> getols(Area a) {
 	Collection<OverlayInfo> ret = new ArrayList<>();
 	for(Coord gc : a.div(cmaps)) {
-	    Grid g = getgrid(gc);
-	    if(g.ols == null)
-		continue;
-	    for(Indir<Resource> res : g.ols) {
-		OverlayInfo id = res.get().flayer(ResOverlay.class);
-		if(!ret.contains(id))
-		    ret.add(id);
+	    /* A grid that has not arrived, or an overlay resource still
+	     * loading, has no overlay type to contribute yet -- so skip it
+	     * and keep going. Letting the Loading out of here abandoned the
+	     * whole query, and the caller drops every overlay when that
+	     * happens, including the local ones added below: that is the
+	     * selection rectangle. At the stock view distance the area is two
+	     * or three grids across and always loaded, so it never showed. A
+	     * wider view reaches grids on the fringe that are still in flight
+	     * -- or that the server never answers for, which getgrid gives up
+	     * on after five tries -- and then the selection is simply never
+	     * drawn. */
+	    try {
+		Grid g = getgrid(gc);
+		if(g.ols == null)
+		    continue;
+		for(Indir<Resource> res : g.ols) {
+		    OverlayInfo id = res.get().flayer(ResOverlay.class);
+		    if(!ret.contains(id))
+			ret.add(id);
+		}
+	    } catch(Loading l) {
+		l.boostprio(2);
 	    }
 	}
 	for(LocalOverlay lol : localoverlaycopy()) {
