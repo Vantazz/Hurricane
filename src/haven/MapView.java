@@ -53,7 +53,22 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
     public long plgob = -1;
     public Coord2d cc;
     public final Glob glob;
-    private int view = 2;
+    /**
+     * How far terrain is drawn, in map cuts of {@link MCache#cutsz} (25) tiles.
+     *
+     * This is the outer of the two ranges. It is entirely the client's
+     * choice: drawing a cut asks MCache for the grid under it, a miss sends
+     * MSG_MAPREQ, and the server answers with mapdata. Nothing is pushed, so
+     * asking for more simply requests more.
+     *
+     * The inner range -- gobs, creatures, players -- is not ours at all. Those
+     * arrive as object updates the server decides to send, and no client
+     * setting widens them.
+     *
+     * 2 gives a 5x5 block of cuts, 125 tiles across. Each step out is another
+     * ring of cuts to mesh, so the cost grows with the square.
+     */
+    public static int view = Utils.getprefi("viewdist", 2);
     private Collection<Delayed> delayed = new LinkedList<Delayed>();
     private Collection<Delayed> delayed2 = new LinkedList<Delayed>();
     public Camera camera = restorecam();
@@ -3243,6 +3258,18 @@ public class MapView extends PView implements DTarget, Console.Directory, PFList
 	    if((plobpgran = Double.parseDouble(args[1])) < 0)
 		plobpgran = 0;
 	    Utils.setprefd("plobpgran", plobpgran);
+	});
+	Console.setscmd("viewdist", (cons, args) -> {
+	    if(args.length < 2) {
+		cons.out.printf("terrain view distance %d cuts (%d tiles across)%n",
+				view, ((view * 2) + 1) * MCache.cutsz.x);
+		cons.out.println("gob range is the server's and cannot be changed from here");
+		return;
+	    }
+	    view = Utils.clip(Integer.parseInt(args[1]), 1, 12);
+	    Utils.setprefi("viewdist", view);
+	    cons.out.printf("terrain view distance now %d cuts (%d tiles across)%n",
+			    view, ((view * 2) + 1) * MCache.cutsz.x);
 	});
 	Console.setscmd("placesnap", (cons, args) -> {
 	    if(args.length < 2) {
