@@ -711,6 +711,18 @@ public class Crossings {
      *  sample we missed. One skipped sample is forgivable; a charterstone is not. */
     private static final int WALKED_GRID_GAP = 2;
 
+    /** A level change seen, held while the arrival side's gobs stream in. */
+    private Endpoint pendFrom = null, pendTo = null;
+    private Coord2d pendAt = null;
+    private Long pendSeg = null;
+    private boolean pendHome = false;
+    private long pendSince = 0;
+    /** How long to let the far side load before giving up on finding a
+     *  doorway there. A level change is rare; waiting a few seconds for one
+     *  costs nothing and is the difference between learning the route and
+     *  rejecting it. */
+    private static final long ARRIVE_GRACE_MS = 5000;
+
     /**
      * Watch for level changes and learn them.
      *
@@ -754,36 +766,52 @@ public class Crossings {
             return;
         }
 
+        // Settle a level change that has been waiting on the far side.
+        if (pendTo != null) {
+            if (seg.longValue() != pendSeg.longValue()) {
+                settle();                          // left again before it settled
+            } else {
+                if (pendTo.res.isEmpty()) {
+                    String r = nearestGobRes(pendAt);
+                    if (!r.isEmpty())
+                        pendTo = new Endpoint(pendTo.gridId, pendTo.offX, pendTo.offY, r);
+                }
+                if (!pendTo.res.isEmpty()
+                    || System.currentTimeMillis() - pendSince >= ARRIVE_GRACE_MS)
+                    settle();
+            }
+        }
+
         if (lastSeg != null && lastAnchor != null && seg.longValue() != lastSeg.longValue()) {
             // A recognised doorway at BOTH ends means we walked through
-            // something. The comment has said "both" since this was written;
-            // the code said `||`, which is EITHER — so a hearth teleport that
-            // happened to start beside a cave mouth was filed as a walkable
-            // route from that cave mouth to the hearth.
+            // something, rather than being put down somewhere. Either end
+            // alone is not enough: a teleport that happens to start beside a
+            // cave mouth names a real doorway at one end, so it plans
+            // beautifully, and then the walk arrives at the far end where no
+            // portal has ever been.
             //
-            // Nothing about the record looks wrong afterwards. It names a real
-            // doorway at one end, so it plans beautifully — and then the walk
-            // arrives at the far end and there is no portal there, because
-            // there never was one, because nobody ever walked it. That is the
-            // two-hundred-tile trip to a spot where a portal has never been.
-            boolean bothEnds = !lastAnchor.res.isEmpty() && !here.res.isEmpty();
-            // And never a hearth trip, however the ends look.
+            // But the far end cannot be read at the moment of arrival. The
+            // grid is there -- that is what is waited on above -- and the gobs
+            // standing on it are not, because the server pushes those
+            // separately and they land a moment later. Asking right now and
+            // believing the answer rejected every real crossing there is:
+            // walk into a cave, and the cave mouth you just came out of has
+            // not been sent yet.
             //
-            // Teleporting home from beside one doorway to beside another
-            // satisfies "both ends" honestly and is still not a route. Known
-            // because the travel action was seen going out, NOT because we
-            // ended up near the hearth — walking home through a cave ends up
-            // near the hearth too, and that is the route worth having.
-            boolean wentHome = consumeHearthTravel();
-            if (bothEnds && !wentHome) {
-                record(lastAnchor, here);
-            } else if (wentHome) {
-                gui.msg("Hearth teleport — not recorded as a route.",
-                        java.awt.Color.GRAY);
-            } else {
-                gui.msg("Level change without a doorway at both ends — not "
-                        + "recorded as a route.", java.awt.Color.GRAY);
-            }
+            // So the transition is held and the far side re-read each sample
+            // until a doorway shows up or the grace runs out. Nothing is
+            // decided on the strength of a gob that had not arrived.
+            pendFrom  = lastAnchor;
+            pendTo    = here;
+            pendAt    = me.rc;
+            pendSeg   = seg;
+            pendSince = System.currentTimeMillis();
+            // Waiting can only help the arrival side. If this was a hearth
+            // trip, or the departure side had no doorway either, there is
+            // nothing to wait for.
+            pendHome  = consumeHearthTravel();
+            if (pendHome || pendFrom.res.isEmpty() || !pendTo.res.isEmpty())
+                settle();
         } else if (lastSeg != null && lastGrid != null && lastGrid != here.gridId
                    && walkable(lastGrid, here.gridId)) {
             // Stayed on this level and moved to a neighbouring grid: those two
@@ -795,6 +823,36 @@ public class Crossings {
         lastAnchor = here;
         lastSeg = seg;
         lastGrid = here.gridId;
+    }
+
+    /**
+     * Decide the held level change, now that the far side has had its chance.
+     */
+    private void settle() {
+        Endpoint from = pendFrom, to = pendTo;
+        boolean home = pendHome;
+        pendFrom = pendTo = null;
+        pendAt = null;
+        pendSeg = null;
+        pendHome = false;
+        pendSince = 0;
+        if (from == null || to == null) return;
+        if (home) {
+            gui.msg("Hearth teleport — not recorded as a route.",
+                    java.awt.Color.GRAY);
+        } else if (!from.res.isEmpty() && !to.res.isEmpty()) {
+            record(from, to);
+        } else {
+            // Say which side was bare. "No doorway at both ends" on its own
+            // is the same sentence whether the record was rejected for a good
+            // reason or because a gob was late, and telling those apart from
+            // the outside was impossible.
+            String which = from.res.isEmpty()
+                ? (to.res.isEmpty() ? "neither end" : "where you left")
+                : "where you arrived";
+            gui.msg("Level change with no doorway " + which
+                    + " — not recorded as a route.", java.awt.Color.GRAY);
+        }
     }
 
     /**
