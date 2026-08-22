@@ -95,6 +95,16 @@ the null sprite, read as "no dust", and marked eight walls safe that were not.
 Always go through **`haven.Overlays`** (`res`, `sdt`, `name`), which knows both.
 Never write `instanceof Sprite.Mill.FromRes` in new code.
 
+One more of the same shape, in the shader layer:
+
+`ValBlock.cons` sets `lock = true` and *then* runs every value modifier, so a
+`Homo3D.frageyen`/`fragedir` reached for the first time from inside a `.mod(...)`
+lambda throws `value-block is locked for construction` and kills the UI thread
+while the program is being built. Touch the value eagerly in `modify()` and only
+*refer* to it inside the lambda, as `BumpMap` and `WaterTile` do. It hides well:
+only the per-fragment `Phong` constructor creates `eyen`, so anything that gets
+away with it is being rescued by whatever else is in that program.
+
 ## House rules
 
 - **Never invent a size or a name.** Extents come from `Obstacles` (the same
