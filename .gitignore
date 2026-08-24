@@ -6,3 +6,10 @@
 /.idea
 *~
 hs_err_pid*.log
+
+# Runtime data the bots write. These record real world positions.
+/botareas.txt
+/botcrossings.txt
+/botregions.txt
+/minememory.txt
+/javac.*.args

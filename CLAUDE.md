@@ -19,14 +19,6 @@ the server, noticing an animal — none of that is about any particular job. It
 goes in `automated/movement/`, `automated/world/` or `automated/bot/`. A bot file
 should read as a description of a job and contain nothing else.
 
-## This tree, and the stale copy of it
-
-The live project is **`%USERPROFILE%\Desktop\Hurricane\`**. There is a second,
-months-old copy at `%USERPROFILE%\Hurricane\` that looks identical and
-compiles perfectly well — editing it changes nothing you run. Tell them apart by
-`.git`, this file, `.vscode/` and `Release/`, which only the real one has. A
-whole round of work has already been lost to it.
-
 ## Building
 
 ```
